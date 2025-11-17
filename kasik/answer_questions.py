@@ -35,7 +35,8 @@ ADVANCED_QUESTIONS = [
 
 def load_or_build_vector_db(force_rebuild=False):
     """加载或构建向量数据库"""
-    storage_path = './storage'
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    storage_path = os.path.join(base_dir, 'storage')
     
     if os.path.exists(f'{storage_path}/document.json') and not force_rebuild:
         print("📂 加载已有向量数据库...")
@@ -45,7 +46,8 @@ def load_or_build_vector_db(force_rebuild=False):
     else:
         print("📚 首次运行，正在构建向量数据库...")
         print("正在读取 AI_database 文件...")
-        docs = ReadFiles('../AI_database').get_content(max_token_len=600, cover_content=150)
+        data_path = os.path.join(base_dir, 'AI_database')
+        docs = ReadFiles(data_path).get_content(max_token_len=600, cover_content=150)
         print(f"✅ 文档分块完成，共 {len(docs)} 个块")
         
         vector = VectorStore(docs)
@@ -111,8 +113,10 @@ def answer_question(question, vector, embedding, chat, k=10, question_type="基�
     
     return {
         "question": question,
+        "retrieved_contexts": contents,
         "answer": answer,
-        "retrieved_chunks": len(contents)
+        "question_type": question_type,
+        "top_k": len(contents)
     }
 
 def main():
@@ -126,10 +130,11 @@ def main():
     print("🔄 初始化 LLM...")
     chat = OpenAIChat(model='DeepSeek')
     
-    results = {
-        "基础题": [],
-        "中级题": [],
-        "高级题": []
+    answer_items = []
+    stats = {
+        "基础题": 0,
+        "中级题": 0,
+        "高级题": 0
     }
     
     # 回答基础题
@@ -137,41 +142,49 @@ def main():
     print("开始回答基础题（5道）")
     print("="*80)
     for i, question in enumerate(BASIC_QUESTIONS, 1):
-        result = answer_question(
+        item = answer_question(
             question, vector, embedding, chat, 
             k=8,  # 基础题用8个检索结果
             question_type=f"基础题{i}"
         )
-        results["基础题"].append(result)
+        answer_items.append(item)
+        stats["基础题"] += 1
     
     # 回答中级题
     print("\n" + "="*80)
     print("开始回答中级题（3道）")
     print("="*80)
     for i, question in enumerate(MEDIUM_QUESTIONS, 1):
-        result = answer_question(
+        item = answer_question(
             question, vector, embedding, chat,
             k=15,  # 中级题需要更多上下文
             question_type=f"中级题{i}"
         )
-        results["中级题"].append(result)
+        answer_items.append(item)
+        stats["中级题"] += 1
     
     # 回答高级题
     print("\n" + "="*80)
     print("开始回答高级题（2道）")
     print("="*80)
     for i, question in enumerate(ADVANCED_QUESTIONS, 1):
-        result = answer_question(
+        item = answer_question(
             question, vector, embedding, chat,
             k=20,  # 高级题需要最多的上下文
             question_type=f"高级题{i}"
         )
-        results["高级题"].append(result)
+        answer_items.append(item)
+        stats["高级题"] += 1
     
     # 保存结果
-    output_file = "answers.json"
+    output_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'result'))
+    os.makedirs(output_dir, exist_ok=True)
+    output_file = os.path.join(output_dir, "answers.json")
+    output_payload = {
+        "items": answer_items
+    }
     with open(output_file, 'w', encoding='utf-8') as f:
-        json.dump(results, f, ensure_ascii=False, indent=2)
+        json.dump(output_payload, f, ensure_ascii=False, indent=2)
     
     print(f"\n✅ 所有答案已保存到 {output_file}")
     
@@ -179,10 +192,11 @@ def main():
     print("\n" + "="*80)
     print("📊 答题摘要")
     print("="*80)
-    print(f"基础题：{len(results['基础题'])} 道")
-    print(f"中级题：{len(results['中级题'])} 道")
-    print(f"高级题：{len(results['高级题'])} 道")
-    print(f"总计：{len(results['基础题']) + len(results['中级题']) + len(results['高级题'])} 道")
+    print(f"基础题：{stats['基础题']} 道")
+    print(f"中级题：{stats['中级题']} 道")
+    print(f"高级题：{stats['高级题']} 道")
+    total = sum(stats.values())
+    print(f"总计：{total} 道")
 
 if __name__ == "__main__":
     main()
