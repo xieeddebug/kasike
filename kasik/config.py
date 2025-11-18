@@ -1,0 +1,140 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+@File    :   config.py
+@Time    :   2025/11/18
+@Desc    :   问答系统配置管理
+"""
+
+import os
+
+# 初赛题目配置
+BASIC_QUESTIONS = [
+    "2024年，株洲中车时代电气股份有限公司中标金额是多少？",
+    "根据欧洲铁路局2025-2027年单一规划文件，机构注册系统迁移到知识图谱（knowledge graph）方法的目标进度在2025年底应达到多少百分比？",
+    "在UIC的报告里，根据国际能源署的分析，铁路的市场份额需要增长多少才能在本十年内实现《巴黎协定》的目标？",
+    '参照IEEE 1474.1的定义，附件D (Typical safe braking model)中对安全制动模型的描述，在"滑行时间(Coast time, C)"期间，列车被假定处于什么状态？',
+    "在Manresa车站的事件调查报告中，列车78443被授权越过3023进站信号机后，何时（日期和时间）发生了列车95218最终启动了行驶，并最终导致两列车存在碰撞风险？",
+]
+
+MEDIUM_QUESTIONS = [
+    "南京地铁S7号线的运营里程，在江苏省内已运营地铁长度中排第几？",
+    "车辆外部移动实体的场景要素：根据GB/T 43267—2023（预期功能安全），在场景要素结构中，可移动实体的第2层要素和第3层要素分别是什么？（需完整列出第3层中所有实体类型）",
+    "根据文档《2024_Communications-Based Train Control》，图5.11所示的网状控制回路结构，ATO子系统是如何实现自身的控制回路的？请阐述其如何获取输入（Messglieder），如何形成车辆轨迹（Fahrzeugtrajektorie），以及如何将轨迹作为目标值传递给列车的控制设备（Steuergerät）。",
+]
+
+ADVANCED_QUESTIONS = [
+    "在CBTC互联互通规范体系中，关于列车启动、加速、巡航和制动的自动控制功能，其在《系统总体要求》中的分配归属于哪个子系统？并在《CBTC部分测试及验证》中体现在哪个功能的测试中，测试需求编号是什么？",
+    "ERTMS/ETCS列车牵引系统数据定义演变：比较SUBSET-026 Baseline 3 (v3.4.0)和Baseline 4 (v4.0.0)版本中Validated Train Data (Packet 11)的内容定义：1）请指出该数据包中用于表示牵引系统标识的变量名称？2）当该变量不为零时，需要包含哪些额外的牵引数据变量？",
+]
+
+
+# 系统配置类
+class Config:
+    """系统配置管理"""
+
+    def __init__(self):
+        # 题目配置（提供实例属性，便于外部访问）
+        self.BASIC_QUESTIONS = BASIC_QUESTIONS
+        self.MEDIUM_QUESTIONS = MEDIUM_QUESTIONS
+        self.ADVANCED_QUESTIONS = ADVANCED_QUESTIONS
+
+        # 基础配置
+        self.BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        self.STORAGE_PATH = os.path.join(self.BASE_DIR, "storage")
+        self.DATA_PATH = os.path.join(self.BASE_DIR, "AI_database")
+        self.OUTPUT_DIR = os.path.join(self.BASE_DIR, "result")
+        self.UTILS_DIR = os.path.join(self.BASE_DIR, "utils")
+
+        # Token限制配置（从环境变量读取，默认128k）
+        self.MAX_CONTEXT_TOKENS_BASIC = int(
+            os.getenv("MAX_CONTEXT_TOKENS_BASIC", "128000")
+        )
+        self.MAX_CONTEXT_TOKENS_MEDIUM = int(
+            os.getenv("MAX_CONTEXT_TOKENS_MEDIUM", "128000")
+        )
+        self.MAX_CONTEXT_TOKENS_ADVANCED = int(
+            os.getenv("MAX_CONTEXT_TOKENS_ADVANCED", "128000")
+        )
+
+        # 检索配置
+        self.BASIC_K = 8
+        self.MEDIUM_K = 15
+        self.ADVANCED_K = 20
+
+        # 文本处理配置
+        self.MAX_TOKEN_LEN = 600
+        self.COVER_CONTENT = 150
+
+        # LLM配置
+        self.MODEL_NAME = "DeepSeek"
+        self.TEMPERATURE = 0.7
+        self.MAX_TOKENS = 4096
+
+        # 向量数据库配置
+        self.EMBEDDING_MODEL = "BAAI/bge-large-zh-v1.5"
+
+        # Token计算配置
+        self.TOKEN_ENCODING = "cl100k_base"
+
+        # 重试配置
+        self.RETRY_FRAGMENT_COUNTS = [3, 2, 1]
+        self.MIN_FRAGMENT_TOKENS = 100
+        self.PROMPT_BUFFER_TOKENS = 500
+
+        # 路径管理
+        self.ensure_dirs()
+
+    def get_question_constants(self):
+        """获取题目常量"""
+        return {
+            "BASIC_QUESTIONS": BASIC_QUESTIONS,
+            "MEDIUM_QUESTIONS": MEDIUM_QUESTIONS,
+            "ADVANCED_QUESTIONS": ADVANCED_QUESTIONS,
+        }
+
+    def get_retrieval_config(self, question_type):
+        """获取检索配置"""
+        config_map = {
+            "基础": {"k": self.BASIC_K, "max_tokens": self.MAX_CONTEXT_TOKENS_BASIC},
+            "中级": {"k": self.MEDIUM_K, "max_tokens": self.MAX_CONTEXT_TOKENS_MEDIUM},
+            "高级": {
+                "k": self.ADVANCED_K,
+                "max_tokens": self.MAX_CONTEXT_TOKENS_ADVANCED,
+            },
+        }
+        return config_map.get(
+            question_type, {"k": 5, "max_tokens": self.MAX_CONTEXT_TOKENS_BASIC}
+        )
+
+    def ensure_dirs(self):
+        """确保必要的目录存在"""
+        os.makedirs(self.STORAGE_PATH, exist_ok=True)
+        os.makedirs(self.OUTPUT_DIR, exist_ok=True)
+        os.makedirs(self.DATA_PATH, exist_ok=True)
+
+    def to_dict(self):
+        """转换为字典格式"""
+        return {
+            "base_dir": self.BASE_DIR,
+            "storage_path": self.STORAGE_PATH,
+            "data_path": self.DATA_PATH,
+            "output_dir": self.OUTPUT_DIR,
+            "max_tokens_basic": self.MAX_CONTEXT_TOKENS_BASIC,
+            "max_tokens_medium": self.MAX_CONTEXT_TOKENS_MEDIUM,
+            "max_tokens_advanced": self.MAX_CONTEXT_TOKENS_ADVANCED,
+            "basic_k": self.BASIC_K,
+            "medium_k": self.MEDIUM_K,
+            "advanced_k": self.ADVANCED_K,
+            "max_token_len": self.MAX_TOKEN_LEN,
+            "cover_content": self.COVER_CONTENT,
+            "model_name": self.MODEL_NAME,
+            "temperature": self.TEMPERATURE,
+            "max_tokens": self.MAX_TOKENS,
+            "embedding_model": self.EMBEDDING_MODEL,
+            "token_encoding": self.TOKEN_ENCODING,
+        }
+
+
+# 全局配置实例
+config = Config()

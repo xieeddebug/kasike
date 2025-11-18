@@ -1,0 +1,358 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+@File    :   qa_engine.py
+@Time    :   2025/11/18
+@Desc    :   问答引擎模块，负责处理问答逻辑
+"""
+
+import sys
+import os
+import json
+import tiktoken
+from datetime import datetime
+from concurrent.futures import ProcessPoolExecutor, as_completed
+
+# 添加utils目录到路径
+base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+utils_dir = os.path.join(base_dir, "utils")
+if utils_dir not in sys.path:
+    sys.path.insert(0, utils_dir)
+
+from LLM import OpenAIChat
+from config import config
+from text_cleaner import clean_text_for_llm
+from database_manager import db_manager
+
+
+class QAEngine:
+    """问答引擎核心类"""
+
+    def __init__(self):
+        # 初始化token编码器
+        self.enc = tiktoken.get_encoding(config.TOKEN_ENCODING)
+
+        # 初始化LLM客户端
+        self.llm_client = OpenAIChat(model=config.MODEL_NAME)
+
+        # 初始化数据库
+        self.vector_db = None
+        self.embedding_model = None
+
+        # RAG提示模板
+        self.RAG_PROMPT_TEMPLATE = """
+你是一名铁路与轨道交通领域的专家。你的任务是基于**且仅基于**提供的文档资料来回答问题。
+
+请严格遵守以下准则：
+
+1.  **信息提取与整合**：
+    *   如果答案明确存在于单个文档片段中，请直接、准确地引用关键信息。
+    *   如果需要综合多个文档片段才能得出完整答案，请有条理地整合信息，确保逻辑连贯。
+
+2.  **准确性保证**：
+    *   对数值、日期、技术参数、百分比等精确信息，必须确保与原文完全一致。
+    *   回答需基于事实，避免主观臆断或添加文档未提及的信息。
+
+3.  **技术性要求**：
+    *   使用铁路与轨道交通领域的专业术语
+    *   回答要条理清晰，逻辑严密
+    *   如文档中信息不足，应明确指出
+
+现在，请回答以下问题：
+
+问题：{question}
+
+"""
+
+    def initialize(self, force_rebuild_db=False):
+        """初始化问答引擎
+
+        Args:
+            force_rebuild_db (bool): 是否强制重建向量数据库
+
+        Returns:
+            bool: 初始化是否成功
+        """
+        try:
+            print("🚀 初始化问答引擎...")
+
+            # 加载向量数据库
+            self.vector_db = db_manager.load_or_build_vector_db(force_rebuild=force_rebuild_db)
+
+            # 获取embedding模型
+            self.embedding_model = db_manager.get_embedding_model()
+
+            # 获取数据库统计信息
+            stats = db_manager.get_database_stats()
+            print(f"📊 数据库统计: 文档数={stats['document_count']}, Token数={stats['total_tokens']:,}")
+
+            print("✅ 问答引擎初始化完成")
+            return True
+
+        except Exception as e:
+            print(f"❌ 问答引擎初始化失败: {str(e)}")
+            return False
+
+    def answer_single_question(self, question, k=10, question_type="基础",
+                             max_context_tokens=None):
+        """回答单个问题
+
+        Args:
+            question (str): 问题文本
+            k (int): 检索文档数量
+            question_type (str): 问题类型（基础/中级/高级）
+            max_context_tokens (int): 上下文最大token数
+
+        Returns:
+            dict: 回答结果包含问题、答案、检索上下文等
+        """
+        # 获取检索配置
+        retrieval_config = config.get_retrieval_config(question_type)
+        if max_context_tokens is None:
+            max_context_tokens = retrieval_config['max_tokens']
+        k = k or retrieval_config['k']
+
+        print(f"\n{'='*80}")
+        print(f"📝 【{question_type}题】{question}")
+        print(f"{'='*80}")
+
+        # 检索相关文档
+        print(f"🔍 正在检索相关文档 (top-{k})...")
+        contents = self.vector_db.query(question, EmbeddingModel=self.embedding_model, k=k)
+
+        # 清理检索到的文档内容
+        print(f"🔧 正在清理文档内容...")
+        cleaned_contents = [clean_text_for_llm(content) for content in contents]
+
+        # 合并检索结果
+        combined_content = "\n\n---分隔符---\n\n".join(
+            [f"文档片段{i+1}:\n{content}" for i, content in enumerate(cleaned_contents)]
+        )
+
+        # 计算token数量
+        token_count = len(self.enc.encode(combined_content))
+        char_count = len(combined_content)
+
+        # 检查并截断过长的上下文
+        if token_count > max_context_tokens:
+            cleaned_contents, combined_content = self._truncate_context(
+                cleaned_contents, max_context_tokens
+            )
+            token_count = len(self.enc.encode(combined_content))
+
+        # 生成答案
+        answer = self._generate_answer(question, cleaned_contents, combined_content)
+
+        return {
+            "question": question,
+            "retrieved_contexts": cleaned_contents,
+            "answer": answer,
+            "question_type": question_type,
+            "top_k": len(cleaned_contents),
+            "token_count": token_count,
+            "char_count": char_count
+        }
+
+    def _truncate_context(self, cleaned_contents, max_context_tokens):
+        """截断上下文内容"""
+        print(
+            f"⚠️  上下文token数 ({len(self.enc.encode('<a>'.join(cleaned_contents))):,}) 超过限制 ({max_context_tokens:,})，正在自动截断..."
+        )
+
+        # 计算token成本
+        separator_tokens = len(self.enc.encode("\n\n---分隔符---\n\n"))
+        prefix_tokens = len(self.enc.encode("文档片段X:\n"))
+
+        truncated_contents = []
+        current_tokens = 0
+
+        for i, content in enumerate(cleaned_contents):
+            content_tokens = len(self.enc.encode(content))
+            needed_tokens = (
+                content_tokens
+                + prefix_tokens
+                + (separator_tokens if truncated_contents else 0)
+            )
+
+            if current_tokens + needed_tokens <= max_context_tokens:
+                truncated_contents.append(content)
+                current_tokens += needed_tokens
+            else:
+                # 如果当前片段加入会超限，尝试截断片段本身
+                remaining_tokens = (
+                    max_context_tokens - current_tokens - prefix_tokens -
+                    (separator_tokens if truncated_contents else 0)
+                )
+                if remaining_tokens > 100:  # 至少保留100 tokens才有意义
+                    # 截断内容
+                    content_tokens_list = self.enc.encode(content)
+                    truncated_tokens = content_tokens_list[:remaining_tokens]
+                    truncated_text = self.enc.decode(truncated_tokens)
+                    truncated_contents.append(truncated_text + "...[已截断]")
+                    current_tokens = max_context_tokens
+                break
+
+        # 重新构建合并内容
+        combined_content = "\n\n---分隔符---\n\n".join(
+            [f"文档片段{i+1}:\n{content}" for i, content in enumerate(truncated_contents)]
+        )
+
+        print(f"✅ 已截断为 {len(truncated_contents)} 个片段")
+        return truncated_contents, combined_content
+
+    def _generate_answer(self, question, contexts, combined_content):
+        """生成答案
+
+        Args:
+            question (str): 问题
+            contexts (List[str]): 上下文片段列表
+            combined_content (str): 合并后的上下文
+
+        Returns:
+            str: 答案文本
+        """
+        print(f"\n{'='*80}")
+        print(f"📄 传递给大模型的上下文统计")
+        print(f"{'='*80}")
+        print(f"📊 统计信息：")
+        print(f"   - 检索片段数：{len(contexts)}")
+        print(f"   - 合并字符数：{len(combined_content):,}")
+        print(f"   - 估算Token数：{len(self.enc.encode(combined_content)):,}")
+
+        # 构建完整的prompt
+        prompt = self.RAG_PROMPT_TEMPLATE.format(question=question)
+
+        # 计算实际传给模型的总token数
+        full_message = prompt.format(question=prompt, context=combined_content)
+        total_tokens = len(self.enc.encode(full_message))
+        print(f"📊 实际传给模型的总token数: {total_tokens:,}")
+
+        try:
+            # 调用LLM生成答案
+            print("\n🤖 正在生成答案...")
+            answer = self.llm_client.chat(prompt, [], combined_content)
+
+            if not answer or not answer.strip():
+                return "生成答案时返回空内容"
+
+            print(f"\n💡 答案：\n{answer}")
+            print(f"\n{'='*80}\n")
+            return answer
+
+        except Exception as e:
+            error_msg = str(e)[:200]
+            print(f"\n❌ LLM 调用失败: {error_msg}")
+            print("⚠️  尝试使用更短的上下文重新生成...")
+
+            # 如果失败，尝试减少检索内容
+            return self._retry_with_shorter_context(question, contexts, prompt)
+
+    def _retry_with_shorter_context(self, question, contexts, prompt):
+        """使用更短的上下文重试"""
+        retry_fragment_counts = config.RETRY_FRAGMENT_COUNTS
+        max_context_tokens = config.get_retrieval_config("基础")['max_tokens']
+
+        for num_fragments in retry_fragment_counts:
+            if len(contexts) >= num_fragments:
+                selected_contexts = contexts[:num_fragments]
+                short_combined = "\n\n---分隔符---\n\n".join(
+                    [f"文档片段{i+1}:\n{content}" for i, content in enumerate(selected_contexts)]
+                )
+
+                # 检查token数
+                total_text = prompt.format(question=prompt, context=short_combined)
+                total_tokens = len(self.enc.encode(total_text))
+
+                if total_tokens > max_context_tokens:
+                    continue
+
+                print(f"\n📄 缩减后的检索结果（仅保留前{num_fragments}个片段）")
+                print(f"   - 检索片段数：{num_fragments}")
+                print(f"   - 总token数（含prompt）：{total_tokens:,}")
+
+                try:
+                    answer = self.llm_client.chat(prompt, [], short_combined)
+                    if answer and answer.strip():
+                        print("✅ 使用缩减上下文成功生成答案")
+                        return answer
+                    else:
+                        print(f"⚠️  使用{num_fragments}个片段返回了空答案，继续尝试...")
+                        continue
+
+                except Exception as e2:
+                    error_msg2 = str(e2)[:200]
+                    print(f"\n❌ 使用{num_fragments}个片段也失败: {error_msg2}")
+                    if num_fragments == 1:
+                        return f"生成答案时出错: {error_msg2}"
+                    continue
+
+        # 所有重试都失败
+        return f"生成答案时出错: 已尝试所有上下文缩减策略仍失败"
+
+    def batch_answer_questions(self, questions, question_type="基础"):
+        """批量回答问题
+
+        Args:
+            questions (List[str]): 问题列表
+            question_type (str): 问题类型
+
+        Returns:
+            List[dict]: 回答结果列表
+        """
+        results = []
+        for i, question in enumerate(questions, 1):
+            try:
+                result = self.answer_single_question(
+                    question=question,
+                    question_type=f"{question_type}{i}"
+                )
+                results.append(result)
+                print(f"✅ 完成问题 {i}/{len(questions)}")
+            except Exception as e:
+                error_msg = str(e)[:200]
+                print(f"❌ 处理问题{i}失败: {error_msg}")
+
+                # 记录失败结果但不中断流程
+                results.append({
+                    "question": question,
+                    "retrieved_contexts": [],
+                    "answer": f"处理问题时出错: {error_msg}",
+                    "question_type": f"{question_type}{i}",
+                    "top_k": 0,
+                    "token_count": 0,
+                    "char_count": 0
+                })
+
+        return results
+
+    def get_system_status(self):
+        """获取系统状态信息"""
+        if not self.vector_db or not self.embedding_model:
+            return {"status": "未初始化", "error": "系统未初始化"}
+
+        try:
+            db_stats = db_manager.get_database_stats()
+            return {
+                "status": "正常运行",
+                "database": {
+                    "document_count": db_stats.get('document_count', 0),
+                    "total_tokens": db_stats.get('total_tokens', 0),
+                    "storage_size": db_stats.get('storage_size', 0)
+                },
+                "model": {
+                    "llm_model": config.MODEL_NAME,
+                    "embedding_model": config.EMBEDDING_MODEL,
+                    "temperature": config.TEMPERATURE
+                },
+                "config": {
+                    "max_tokens_basic": config.MAX_CONTEXT_TOKENS_BASIC,
+                    "max_tokens_medium": config.MAX_CONTEXT_TOKENS_MEDIUM,
+                    "max_tokens_advanced": config.MAX_CONTEXT_TOKENS_ADVANCED
+                }
+            }
+        except Exception as e:
+            return {"status": "异常", "error": str(e)}
+
+
+# 全局问答引擎实例
+qa_engine = QAEngine()
