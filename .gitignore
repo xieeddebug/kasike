@@ -87,3 +87,6 @@ demo/output.log
 demo/run_output.log
 demo/run_log.txt
 
+
+*.zip
+
