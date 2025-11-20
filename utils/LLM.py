@@ -6,6 +6,7 @@
 @Ref   :   不要葱姜蒜
 """
 import os
+import sys
 from typing import Dict, List, Optional, Tuple, Union
 from openai import OpenAI
 from langchain_openai import ChatOpenAI
@@ -15,15 +16,26 @@ from dotenv import load_dotenv, find_dotenv
 
 _ = load_dotenv(find_dotenv())
 
-RAG_PROMPT_TEMPLATE = """
+# 导入prompt加载器
+prompts_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
+sys.path.insert(0, prompts_dir)
+
+try:
+    from prompt_loader import load_prompt, PromptNames
+    RAG_PROMPT_TEMPLATE = load_prompt(PromptNames.BASIC_RAG)
+except Exception as e:
+    print(f"⚠️  加载prompt失败，使用默认模板: {str(e)}")
+    # 保留默认模板作为后备
+    RAG_PROMPT_TEMPLATE = """
 使用以上下文来回答用户的问题。如果你不知道答案，就说你不知道。总是使用中文回答。
-问题: {question}
-可参考的上下文：
-···
+
+用户提问：{question}
+
+参考文档内容：
 {context}
-···
-如果给定的上下文无法让你做出回答，请回答数据库中没有这个内容，你不知道。
-有用的回答:
+
+
+请基于以上文档回答：
 """
 
 
@@ -69,23 +81,47 @@ class OpenAIChat(BaseModel):
             openai_api_base=api_base,
             callbacks=[StdOutCallbackHandler()],  # 实时打印生成内容
             temperature=0.7,
-            max_tokens=4096,  # 根据文档建议设置
+            max_tokens=4096,  # 输出上限，远低于上下文 128k
             streaming=False,  # 非流式输出，更稳定
         )
-        # 创建一个聊天消息
-        history.append(
-            {
-                "role": "user",
-                "content": RAG_PROMPT_TEMPLATE.format(question=prompt, context=content),
-            }
-        )
 
-        # 使用LangChain进行对话
-        response = llm.invoke(
-            [HumanMessage(content=message["content"]) for message in history]
-        )
+        # 构造最终要发送给模型的内容
+        final_content = RAG_PROMPT_TEMPLATE.format(question=prompt, context=content)
 
-        return response.content
+        # 如果上层传了 history，就保留兼容；否则只发单轮消息，避免不必要的复杂度
+        if history:
+            messages = [HumanMessage(content=msg["content"]) for msg in history] + [
+                HumanMessage(content=final_content)
+            ]
+        else:
+            messages = [HumanMessage(content=final_content)]
+
+        try:
+            # 使用LangChain进行对话
+            response = llm.invoke(messages)
+            return response.content
+        except Exception as e:
+            # 增强错误日志，方便排查 400 等问题
+            err_prefix = "LLM 调用异常: " + repr(e)[:300]
+            print("\n❌", err_prefix)
+
+            # 如果是带有 response 的 HTTP 异常，尽量打印状态码和部分响应体
+            resp = getattr(e, "response", None)
+            status = getattr(resp, "status_code", None)
+            text = None
+            try:
+                if resp is not None and hasattr(resp, "text"):
+                    text = resp.text[:500]
+            except Exception:
+                text = None
+
+            if status is not None:
+                print(f"⚠️  HTTP 状态码: {status}")
+            if text:
+                print(f"⚠️  响应内容片段: {text}")
+
+            # 继续向上抛出，让上层重试/缩短上下文的逻辑生效
+            raise
 
 
 if __name__ == "__main__":

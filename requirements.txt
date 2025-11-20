@@ -9,3 +9,18 @@ tqdm>=4.67.0
 PyPDF2>=3.0.0
 markdown>=3.10
 beautifulsoup4>=4.14.0
+
+# OCR支持（用于处理扫描版PDF）
+# 已安装以下依赖：
+paddleocr>=3.3.0
+pdf2image>=1.17.0
+langchain-community>=0.4.0
+
+# 系统依赖（需要手动安装）：
+# macOS: brew install poppler
+# Ubuntu/Debian: sudo apt-get install poppler-utils
+# Windows: 下载poppler并添加到PATH
+
+# 备选方案：Tesseract OCR（如果 PaddleOCR 不可用）
+# pytesseract>=0.3.10
+# 需要额外安装：brew install tesseract tesseract-lang (macOS)

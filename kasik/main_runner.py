@@ -25,6 +25,7 @@ try:
     from database_manager import VectorDatabaseManager, db_manager
     from qa_engine import QAEngine, qa_engine
     from result_manager import ResultManager, print_questions_summary
+    from rag_logger import reset_rag_logger
 
     print("✅ 所有模块加载成功")
 except ImportError as e:
@@ -157,6 +158,12 @@ def run_full_system():
             print(f"📄 CSV格式已导出到: {csv_file}")
         except Exception as e:
             print(f"⚠️  CSV导出失败: {str(e)}")
+
+        # 保存RAG检索日志
+        print("\n" + "=" * 80)
+        print("📝 正在保存RAG检索日志...")
+        reset_rag_logger()
+        print("✅ RAG日志已保存")
     else:
         print("\n⚠️  没有生成任何结果")
 

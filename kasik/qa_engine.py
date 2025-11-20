@@ -23,6 +23,13 @@ from LLM import OpenAIChat
 from config import config
 from text_cleaner import clean_text_for_llm
 from database_manager import db_manager
+from rag_logger import get_rag_logger
+
+# 导入prompt加载器
+import sys
+prompts_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
+sys.path.insert(0, prompts_dir)
+from prompt_loader import load_prompt, PromptNames
 
 
 class QAEngine:
@@ -38,9 +45,19 @@ class QAEngine:
         # 初始化数据库
         self.vector_db = None
         self.embedding_model = None
+        
+        # 初始化RAG日志记录器
+        log_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "log")
+        self.rag_logger = get_rag_logger(log_dir=log_dir)
 
-        # RAG提示模板
-        self.RAG_PROMPT_TEMPLATE = """
+        # 加载RAG提示模板（从外部文件）
+        try:
+            self.RAG_PROMPT_TEMPLATE = load_prompt(PromptNames.EXPERT_RAG)
+            print("✅ 已加载专家RAG提示模板")
+        except Exception as e:
+            print(f"⚠️  加载prompt失败，使用默认模板: {str(e)}")
+            # 保留默认模板作为后备
+            self.RAG_PROMPT_TEMPLATE = """
 你是一名铁路与轨道交通领域的专家。你的任务是基于**且仅基于**提供的文档资料来回答问题。
 
 请严格遵守以下准则：
@@ -124,6 +141,19 @@ class QAEngine:
         print(f"🔧 正在清理文档内容...")
         cleaned_contents = [clean_text_for_llm(content) for content in contents]
 
+        # 📝 记录RAG检索日志
+        self.rag_logger.log_retrieval(
+            question=question,
+            question_type=question_type,
+            top_k=k,
+            retrieved_contexts=cleaned_contents,
+            metadata={
+                "original_count": len(contents),
+                "cleaned_count": len(cleaned_contents)
+            }
+        )
+        print(f"📝 已记录RAG检索日志 (top-{k})")
+
         # 合并检索结果
         combined_content = "\n\n---分隔符---\n\n".join(
             [f"文档片段{i+1}:\n{content}" for i, content in enumerate(cleaned_contents)]
@@ -141,7 +171,20 @@ class QAEngine:
             token_count = len(self.enc.encode(combined_content))
 
         # 生成答案
+        import time
+        start_time = time.time()
         answer = self._generate_answer(question, cleaned_contents, combined_content)
+        generation_time = time.time() - start_time
+        
+        # 📝 记录答案生成日志
+        answer_tokens = len(self.enc.encode(answer))
+        self.rag_logger.log_answer_generation(
+            question=question,
+            answer=answer,
+            context_tokens=token_count,
+            answer_tokens=answer_tokens,
+            generation_time=generation_time
+        )
 
         return {
             "question": question,
