@@ -10,7 +10,7 @@ from .config import config, Config
 from .text_cleaner import clean_text_for_llm, clean_documents_for_embedding
 from .database_manager import VectorDatabaseManager, db_manager
 from .qa_engine import QAEngine, qa_engine
-from .result_manager import ResultManager, ResultManagerFunctions
+from .result_manager import ResultManager
 
 __version__ = "2.0.0"
 __author__ = "AI Assistant"
@@ -18,22 +18,17 @@ __description__ = "基于RAG技术的铁路轨道交通问答系统"
 
 __all__ = [
     # 配置相关
-    'config',
-    'Config',
-
+    "config",
+    "Config",
     # 文本清理相关
-    'clean_text_for_llm',
-    'clean_documents_for_embedding',
-
+    "clean_text_for_llm",
+    "clean_documents_for_embedding",
     # 数据库管理相关
-    'VectorDatabaseManager',
-    'db_manager',
-
+    "VectorDatabaseManager",
+    "db_manager",
     # 问答引擎相关
-    'QAEngine',
-    'qa_engine',
-
+    "QAEngine",
+    "qa_engine",
     # 结果管理相关
-    'ResultManager',
-    'ResultManagerFunctions',
+    "ResultManager",
 ]

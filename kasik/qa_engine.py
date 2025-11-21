@@ -24,9 +24,11 @@ from config import config
 from text_cleaner import clean_text_for_llm
 from database_manager import db_manager
 from rag_logger import get_rag_logger
+from hybrid_retriever import HybridRetriever
 
 # 导入prompt加载器
 import sys
+
 prompts_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
 sys.path.insert(0, prompts_dir)
 from prompt_loader import load_prompt, PromptNames
@@ -45,7 +47,8 @@ class QAEngine:
         # 初始化数据库
         self.vector_db = None
         self.embedding_model = None
-        
+        self.hybrid_retriever = None  # 混合检索器
+
         # 初始化RAG日志记录器
         log_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "log")
         self.rag_logger = get_rag_logger(log_dir=log_dir)
@@ -94,14 +97,26 @@ class QAEngine:
             print("🚀 初始化问答引擎...")
 
             # 加载向量数据库
-            self.vector_db = db_manager.load_or_build_vector_db(force_rebuild=force_rebuild_db)
+            self.vector_db = db_manager.load_or_build_vector_db(
+                force_rebuild=force_rebuild_db
+            )
 
             # 获取embedding模型
             self.embedding_model = db_manager.get_embedding_model()
 
+            # 初始化混合检索器（向量检索 + BM25关键词检索）
+            print("\n🔧 正在初始化混合检索器...")
+            self.hybrid_retriever = HybridRetriever(
+                vector_db=self.vector_db,
+                embedding_model=self.embedding_model,
+                alpha=0.6,  # 向量检索权重60%，BM25权重40%
+            )
+
             # 获取数据库统计信息
             stats = db_manager.get_database_stats()
-            print(f"📊 数据库统计: 文档数={stats['document_count']}, Token数={stats['total_tokens']:,}")
+            print(
+                f"📊 数据库统计: 文档数={stats['document_count']}, Token数={stats['total_tokens']:,}"
+            )
 
             print("✅ 问答引擎初始化完成")
             return True
@@ -110,13 +125,14 @@ class QAEngine:
             print(f"❌ 问答引擎初始化失败: {str(e)}")
             return False
 
-    def answer_single_question(self, question, k=10, question_type="基础",
-                             max_context_tokens=None):
+    def answer_single_question(
+        self, question, k=None, question_type="基础", max_context_tokens=None
+    ):
         """回答单个问题
 
         Args:
             question (str): 问题文本
-            k (int): 检索文档数量
+            k (int): 检索文档数量，默认None使用配置文件中的值
             question_type (str): 问题类型（基础/中级/高级）
             max_context_tokens (int): 上下文最大token数
 
@@ -126,16 +142,20 @@ class QAEngine:
         # 获取检索配置
         retrieval_config = config.get_retrieval_config(question_type)
         if max_context_tokens is None:
-            max_context_tokens = retrieval_config['max_tokens']
-        k = k or retrieval_config['k']
+            max_context_tokens = retrieval_config["max_tokens"]
+        k = k if k is not None else retrieval_config["k"]
 
         print(f"\n{'='*80}")
         print(f"📝 【{question_type}题】{question}")
         print(f"{'='*80}")
 
-        # 检索相关文档
-        print(f"🔍 正在检索相关文档 (top-{k})...")
-        contents = self.vector_db.query(question, EmbeddingModel=self.embedding_model, k=k)
+        # 检索相关文档（使用混合检索：向量+关键词）
+        print(f"🔍 正在使用混合检索 (top-{k})...")
+        print(f"   ├─ 向量检索（语义相似性）")
+        print(f"   └─ BM25检索（关键词匹配）")
+        contents = self.hybrid_retriever.retrieve(
+            query=question, k=k, use_keyword_boost=True
+        )
 
         # 清理检索到的文档内容
         print(f"🔧 正在清理文档内容...")
@@ -149,8 +169,8 @@ class QAEngine:
             retrieved_contexts=cleaned_contents,
             metadata={
                 "original_count": len(contents),
-                "cleaned_count": len(cleaned_contents)
-            }
+                "cleaned_count": len(cleaned_contents),
+            },
         )
         print(f"📝 已记录RAG检索日志 (top-{k})")
 
@@ -172,10 +192,11 @@ class QAEngine:
 
         # 生成答案
         import time
+
         start_time = time.time()
         answer = self._generate_answer(question, cleaned_contents, combined_content)
         generation_time = time.time() - start_time
-        
+
         # 📝 记录答案生成日志
         answer_tokens = len(self.enc.encode(answer))
         self.rag_logger.log_answer_generation(
@@ -183,7 +204,7 @@ class QAEngine:
             answer=answer,
             context_tokens=token_count,
             answer_tokens=answer_tokens,
-            generation_time=generation_time
+            generation_time=generation_time,
         )
 
         return {
@@ -193,7 +214,7 @@ class QAEngine:
             "question_type": question_type,
             "top_k": len(cleaned_contents),
             "token_count": token_count,
-            "char_count": char_count
+            "char_count": char_count,
         }
 
     def _truncate_context(self, cleaned_contents, max_context_tokens):
@@ -223,8 +244,10 @@ class QAEngine:
             else:
                 # 如果当前片段加入会超限，尝试截断片段本身
                 remaining_tokens = (
-                    max_context_tokens - current_tokens - prefix_tokens -
-                    (separator_tokens if truncated_contents else 0)
+                    max_context_tokens
+                    - current_tokens
+                    - prefix_tokens
+                    - (separator_tokens if truncated_contents else 0)
                 )
                 if remaining_tokens > 100:  # 至少保留100 tokens才有意义
                     # 截断内容
@@ -237,7 +260,10 @@ class QAEngine:
 
         # 重新构建合并内容
         combined_content = "\n\n---分隔符---\n\n".join(
-            [f"文档片段{i+1}:\n{content}" for i, content in enumerate(truncated_contents)]
+            [
+                f"文档片段{i+1}:\n{content}"
+                for i, content in enumerate(truncated_contents)
+            ]
         )
 
         print(f"✅ 已截断为 {len(truncated_contents)} 个片段")
@@ -265,10 +291,11 @@ class QAEngine:
         # 构建完整的prompt
         prompt = self.RAG_PROMPT_TEMPLATE.format(question=question)
 
-        # 计算实际传给模型的总token数
-        full_message = prompt.format(question=prompt, context=combined_content)
+        # 计算实际传给模型的总token数（prompt + context）
+        # 注意：这里只是估算，实际API调用时可能还有系统消息等额外开销
+        full_message = f"{prompt}\n\n参考文档内容：\n{combined_content}"
         total_tokens = len(self.enc.encode(full_message))
-        print(f"📊 实际传给模型的总token数: {total_tokens:,}")
+        print(f"📊 实际传给模型的总token数（估算）: {total_tokens:,}")
 
         try:
             # 调用LLM生成答案
@@ -293,13 +320,16 @@ class QAEngine:
     def _retry_with_shorter_context(self, question, contexts, prompt):
         """使用更短的上下文重试"""
         retry_fragment_counts = config.RETRY_FRAGMENT_COUNTS
-        max_context_tokens = config.get_retrieval_config("基础")['max_tokens']
+        max_context_tokens = config.get_retrieval_config("基础")["max_tokens"]
 
         for num_fragments in retry_fragment_counts:
             if len(contexts) >= num_fragments:
                 selected_contexts = contexts[:num_fragments]
                 short_combined = "\n\n---分隔符---\n\n".join(
-                    [f"文档片段{i+1}:\n{content}" for i, content in enumerate(selected_contexts)]
+                    [
+                        f"文档片段{i+1}:\n{content}"
+                        for i, content in enumerate(selected_contexts)
+                    ]
                 )
 
                 # 检查token数
@@ -317,6 +347,8 @@ class QAEngine:
                     answer = self.llm_client.chat(prompt, [], short_combined)
                     if answer and answer.strip():
                         print("✅ 使用缩减上下文成功生成答案")
+                        print(f"\n💡 答案：\n{answer}")
+                        print(f"\n{'='*80}\n")
                         return answer
                     else:
                         print(f"⚠️  使用{num_fragments}个片段返回了空答案，继续尝试...")
@@ -346,8 +378,7 @@ class QAEngine:
         for i, question in enumerate(questions, 1):
             try:
                 result = self.answer_single_question(
-                    question=question,
-                    question_type=f"{question_type}{i}"
+                    question=question, question_type=f"{question_type}{i}"
                 )
                 results.append(result)
                 print(f"✅ 完成问题 {i}/{len(questions)}")
@@ -356,15 +387,17 @@ class QAEngine:
                 print(f"❌ 处理问题{i}失败: {error_msg}")
 
                 # 记录失败结果但不中断流程
-                results.append({
-                    "question": question,
-                    "retrieved_contexts": [],
-                    "answer": f"处理问题时出错: {error_msg}",
-                    "question_type": f"{question_type}{i}",
-                    "top_k": 0,
-                    "token_count": 0,
-                    "char_count": 0
-                })
+                results.append(
+                    {
+                        "question": question,
+                        "retrieved_contexts": [],
+                        "answer": f"处理问题时出错: {error_msg}",
+                        "question_type": f"{question_type}{i}",
+                        "top_k": 0,
+                        "token_count": 0,
+                        "char_count": 0,
+                    }
+                )
 
         return results
 
@@ -378,20 +411,20 @@ class QAEngine:
             return {
                 "status": "正常运行",
                 "database": {
-                    "document_count": db_stats.get('document_count', 0),
-                    "total_tokens": db_stats.get('total_tokens', 0),
-                    "storage_size": db_stats.get('storage_size', 0)
+                    "document_count": db_stats.get("document_count", 0),
+                    "total_tokens": db_stats.get("total_tokens", 0),
+                    "storage_size": db_stats.get("storage_size", 0),
                 },
                 "model": {
                     "llm_model": config.MODEL_NAME,
                     "embedding_model": config.EMBEDDING_MODEL,
-                    "temperature": config.TEMPERATURE
+                    "temperature": config.TEMPERATURE,
                 },
                 "config": {
                     "max_tokens_basic": config.MAX_CONTEXT_TOKENS_BASIC,
                     "max_tokens_medium": config.MAX_CONTEXT_TOKENS_MEDIUM,
-                    "max_tokens_advanced": config.MAX_CONTEXT_TOKENS_ADVANCED
-                }
+                    "max_tokens_advanced": config.MAX_CONTEXT_TOKENS_ADVANCED,
+                },
             }
         except Exception as e:
             return {"status": "异常", "error": str(e)}

@@ -28,8 +28,7 @@ models/
 # 日志文件
 *.log
 nohup.out
-demo/*.log
-demo/nohup.out
+
 
 # 答案文件（根据需要可以提交）
 # demo/answers.json
@@ -83,9 +82,8 @@ AI_database/
 赛程介绍.docx
 
 # 测试输出
-demo/output.log
-demo/run_output.log
-demo/run_log.txt
+/result
+/log
 
 
 *.zip

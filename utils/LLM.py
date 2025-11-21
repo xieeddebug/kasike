@@ -22,6 +22,7 @@ sys.path.insert(0, prompts_dir)
 
 try:
     from prompt_loader import load_prompt, PromptNames
+
     RAG_PROMPT_TEMPLATE = load_prompt(PromptNames.BASIC_RAG)
 except Exception as e:
     print(f"⚠️  加载prompt失败，使用默认模板: {str(e)}")

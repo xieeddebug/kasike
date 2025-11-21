@@ -235,9 +235,9 @@ docs = ReadFiles(database_path).get_content(
 
 ```python
 llm = ChatOpenAI(
-    temperature=0.7,      # 降低以提高准确性（0.0-2.0）
-    max_tokens=4096,      # 最大生成长度
-    streaming=False       # 是否流式输出
+temperature=0.7,      # 降低以提高准确性（0.0-2.0）
+max_tokens=4096,      # 最大生成长度
+streaming=False       # 是否流式输出
 )
 ```
 

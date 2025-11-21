@@ -39,30 +39,28 @@ def clean_text_for_llm(text):
         .replace("®", "(R)")  # 注册商标 → (R)
         .replace("™", "(TM)")  # 商标符号 → (TM)
     )
-    
+
     # 移除或替换可能触发API审查的IEEE标准文档格式
     # 1. 移除版权声明
     cleaned_text = re.sub(
-        r'Copyright\s+\(C\)\s+\d{4}[^\n]*?reserved\.?',
-        '',
+        r"Copyright\s+\(C\)\s+\d{4}[^\n]*?reserved\.?",
+        "",
         cleaned_text,
-        flags=re.IGNORECASE
+        flags=re.IGNORECASE,
     )
-    
+
     # 2. 简化IEEE标准引用格式（避免完整的标准号+年份组合）
     # 将 "IEEE Std 1474.1(TM)-2025" 简化为 "IEEE 1474.1 standard"
     cleaned_text = re.sub(
-        r'IEEE\s+Std\s+([\d.]+)\s*\(TM\)\s*-\s*\d{4}',
-        r'IEEE \1 standard',
-        cleaned_text
+        r"IEEE\s+Std\s+([\d.]+)\s*\(TM\)\s*-\s*\d{4}", r"IEEE \1 standard", cleaned_text
     )
-    
+
     # 3. 移除标准文档的完整标题（过长易触发审查）
     cleaned_text = re.sub(
-        r'IEEE\s+(Standard|Std)\s+for\s+[^.]{50,}',
-        'IEEE Standard document',
+        r"IEEE\s+(Standard|Std)\s+for\s+[^.]{50,}",
+        "IEEE Standard document",
         cleaned_text,
-        flags=re.IGNORECASE
+        flags=re.IGNORECASE,
     )
 
     # 3. 标准化unicode（转换不同的引号、破折号等）

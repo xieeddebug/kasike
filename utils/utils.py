@@ -9,13 +9,18 @@
 import os
 from typing import Dict, List, Optional, Tuple, Union
 
-import PyPDF2
 import markdown
 import json
 from tqdm import tqdm
 import tiktoken
 from bs4 import BeautifulSoup
 import re
+
+# PyMuPDF (fitz) 用于 PDF 文本提取
+try:
+    import fitz  # PyMuPDF
+except ImportError:
+    fitz = None
 
 # 可选依赖：用于表格感知的 PDF 解析
 try:
@@ -38,9 +43,6 @@ try:
     from pdf2image import convert_from_path  # type: ignore
 except ImportError:  # pragma: no cover
     convert_from_path = None
-
-# PaddleOCR 延迟导入（避免启动时的版本冲突）
-PaddleOCR = None
 
 try:
     import pytesseract  # type: ignore
@@ -305,90 +307,31 @@ class ReadFiles:
         Returns:
             True表示可能是扫描版PDF，False表示正常PDF
         """
+        if fitz is None:
+            return False
+
         try:
-            with open(file_path, "rb") as file:
-                reader = PyPDF2.PdfReader(file)
-                total_text_len = 0
-                page_count = len(reader.pages)
+            doc = fitz.open(file_path)
+            total_text_len = 0
+            page_count = len(doc)
 
-                # 检查前几页的文本量（最多检查前5页）
-                check_pages = min(5, page_count)
-                for page_num in range(check_pages):
-                    page = reader.pages[page_num]
-                    page_text = page.extract_text() or ""
-                    # 移除空白字符后计算实际文本长度
-                    text_len = len(page_text.strip())
-                    total_text_len += text_len
+            # 检查前几页的文本量（最多检查前5页）
+            check_pages = min(5, page_count)
+            for page_num in range(check_pages):
+                page = doc[page_num]
+                page_text = page.get_text() or ""
+                # 移除空白字符后计算实际文本长度
+                text_len = len(page_text.strip())
+                total_text_len += text_len
 
-                # 如果平均每页文本很少，可能是扫描版
-                avg_text_per_page = (
-                    total_text_len / check_pages if check_pages > 0 else 0
-                )
-                return avg_text_per_page < min_text_threshold
+            doc.close()
+
+            # 如果平均每页文本很少，可能是扫描版
+            avg_text_per_page = total_text_len / check_pages if check_pages > 0 else 0
+            return avg_text_per_page < min_text_threshold
         except Exception:
             # 如果检测失败，默认假设不是扫描版
             return False
-
-    @classmethod
-    def _ocr_pdf_with_paddleocr(cls, file_path: str) -> str:
-        """使用PaddleOCR进行OCR识别（支持中英文）"""
-        if convert_from_path is None:
-            raise ImportError("需要安装 pdf2image: pip install pdf2image")
-
-        # 运行时导入 PaddleOCR（避免启动时的版本冲突）
-        try:
-            from paddleocr import PaddleOCR  # type: ignore
-        except ImportError:
-            raise ImportError("需要安装 paddleocr: pip install paddleocr")
-
-        try:
-            # 初始化PaddleOCR（支持中英文）
-            # 使用 show_log=False 减少输出
-            ocr = PaddleOCR(
-                use_angle_cls=True, lang="ch", show_log=False
-            )  # ch表示中英文
-        except Exception as e:
-            raise RuntimeError(f"PaddleOCR初始化失败: {str(e)}")
-
-        try:
-            # 将PDF转换为图片
-            images = convert_from_path(file_path, dpi=200)  # dpi越高识别越准确，但越慢
-        except Exception as e:
-            raise RuntimeError(
-                f"PDF转图片失败: {str(e)}。可能需要安装poppler: brew install poppler (Mac) 或 apt-get install poppler-utils (Linux)"
-            )
-
-        all_text = []
-        for i, image in enumerate(images):
-            try:
-                # 对每页进行OCR识别
-                result = ocr.ocr(image, cls=True)
-
-                # 提取识别结果
-                page_text = ""
-                if result and result[0]:
-                    for line in result[0]:
-                        if line and len(line) >= 2:
-                            text = (
-                                line[1][0] if isinstance(line[1], (list, tuple)) else ""
-                            )
-                            confidence = (
-                                line[1][1]
-                                if isinstance(line[1], (list, tuple))
-                                and len(line[1]) > 1
-                                else 1.0
-                            )
-                            # 只保留置信度较高的文本（可选）
-                            if confidence > 0.5:
-                                page_text += text + "\n"
-
-                if page_text.strip():
-                    all_text.append(f"第{i+1}页内容:\n{page_text.strip()}\n")
-            except Exception as e:
-                print(f"⚠️  第{i+1}页OCR识别失败: {str(e)}")
-                continue
-
-        return "\n".join(all_text)
 
     @classmethod
     def _ocr_pdf_with_tesseract(cls, file_path: str, lang: str = "chi_sim+eng") -> str:
@@ -419,54 +362,49 @@ class ReadFiles:
 
     @classmethod
     def read_pdf(
-        cls, file_path: str, enable_ocr: bool = True, ocr_engine: str = "paddleocr"
+        cls, file_path: str, enable_ocr: bool = True, ocr_engine: str = "tesseract"
     ):
         """
         读取PDF文件，支持扫描版PDF的OCR识别
+        使用 PyMuPDF (fitz) 进行文本提取，速度更快且更准确
 
         Args:
             file_path: PDF文件路径
             enable_ocr: 是否启用OCR（当文本提取失败时）
-            ocr_engine: OCR引擎，可选 'paddleocr' 或 'tesseract'，默认 'paddleocr'
+            ocr_engine: OCR引擎，默认 'tesseract'
 
         Returns:
             提取的文本内容
         """
-        # 先尝试提取文本层
-        with open(file_path, "rb") as file:
-            reader = PyPDF2.PdfReader(file)
+        if fitz is None:
+            raise ImportError("需要安装 PyMuPDF: pip install PyMuPDF")
+
+        # 先尝试使用 PyMuPDF 提取文本层
+        try:
+            doc = fitz.open(file_path)
             text = ""
-            for page_num in range(len(reader.pages)):
-                page = reader.pages[page_num]
-                page_text = page.extract_text() or ""
-                text += page_text
+            for page in doc:
+                text += page.get_text()
+            doc.close()
+        except Exception as e:
+            print(f"⚠️  PyMuPDF文本提取失败: {str(e)}")
+            text = ""
 
         # 如果文本为空或很少，且启用了OCR，尝试OCR识别
         if enable_ocr and len(text.strip()) < 100:
             # 检测是否为扫描版PDF
             if cls._is_scanned_pdf(file_path):
                 print(
-                    f"📷 检测到扫描版PDF: {os.path.basename(file_path)}，尝试使用OCR识别..."
+                    f"📷 检测到扫描版PDF: {os.path.basename(file_path)}，使用Tesseract OCR识别..."
                 )
                 try:
-                    if ocr_engine == "paddleocr":
-                        ocr_text = cls._ocr_pdf_with_paddleocr(file_path)
-                    elif ocr_engine == "tesseract":
-                        ocr_text = cls._ocr_pdf_with_tesseract(file_path)
-                    else:
-                        raise ValueError(f"不支持的OCR引擎: {ocr_engine}")
-
+                    ocr_text = cls._ocr_pdf_with_tesseract(file_path)
                     if ocr_text.strip():
                         print(f"✅ OCR识别成功，提取了 {len(ocr_text)} 个字符")
                         return ocr_text
-                    else:
-                        print(f"⚠️  OCR识别结果为空")
-                except ImportError as e:
-                    print(f"⚠️  OCR依赖未安装: {str(e)}")
-                    print(f"   安装方法: pip install paddleocr pdf2image")
-                    print(f"   或: pip install pytesseract pdf2image")
                 except Exception as e:
-                    print(f"⚠️  OCR识别失败: {str(e)}")
+                    print(f"⚠️  Tesseract OCR失败: {str(e)}")
+                    print(f"❌ OCR识别失败，返回空文本")
 
         return text
 

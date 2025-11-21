@@ -58,8 +58,8 @@ class Config:
         )
 
         # 检索配置
-        self.BASIC_K = 8
-        self.MEDIUM_K = 15
+        self.BASIC_K = 20
+        self.MEDIUM_K = 20
         self.ADVANCED_K = 20
 
         # 文本处理配置
@@ -78,7 +78,7 @@ class Config:
         self.TOKEN_ENCODING = "cl100k_base"
 
         # 重试配置
-        self.RETRY_FRAGMENT_COUNTS = [3, 2, 1]
+        self.RETRY_FRAGMENT_COUNTS = [15, 10, 5, 3]
         self.MIN_FRAGMENT_TOKENS = 100
         self.PROMPT_BUFFER_TOKENS = 500
 
@@ -94,7 +94,18 @@ class Config:
         }
 
     def get_retrieval_config(self, question_type):
-        """获取检索配置"""
+        """获取检索配置
+
+        Args:
+            question_type: 问题类型，如"基础"、"中级"、"高级"或带序号的如"基础题1"
+        """
+        # 提取问题类型的前缀（去掉题号）
+        type_prefix = question_type
+        for prefix in ["基础", "中级", "高级"]:
+            if question_type.startswith(prefix):
+                type_prefix = prefix
+                break
+
         config_map = {
             "基础": {"k": self.BASIC_K, "max_tokens": self.MAX_CONTEXT_TOKENS_BASIC},
             "中级": {"k": self.MEDIUM_K, "max_tokens": self.MAX_CONTEXT_TOKENS_MEDIUM},
@@ -104,7 +115,8 @@ class Config:
             },
         }
         return config_map.get(
-            question_type, {"k": 5, "max_tokens": self.MAX_CONTEXT_TOKENS_BASIC}
+            type_prefix,
+            {"k": self.BASIC_K, "max_tokens": self.MAX_CONTEXT_TOKENS_BASIC},
         )
 
     def ensure_dirs(self):
