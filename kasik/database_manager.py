@@ -16,7 +16,7 @@ if utils_dir not in sys.path:
     sys.path.insert(0, utils_dir)
 
 from VectorBase import VectorStore
-from utils import ReadFiles
+from utils_ocr import ReadFiles  # 使用全OCR版本
 from Embeddings import LocalEmbedding
 from config import config
 from text_cleaner import clean_documents_for_embedding

@@ -58,31 +58,10 @@ class QAEngine:
             self.RAG_PROMPT_TEMPLATE = load_prompt(PromptNames.EXPERT_RAG)
             print("✅ 已加载专家RAG提示模板")
         except Exception as e:
-            print(f"⚠️  加载prompt失败，使用默认模板: {str(e)}")
-            # 保留默认模板作为后备
-            self.RAG_PROMPT_TEMPLATE = """
-你是一名铁路与轨道交通领域的专家。你的任务是基于**且仅基于**提供的文档资料来回答问题。
-
-请严格遵守以下准则：
-
-1.  **信息提取与整合**：
-    *   如果答案明确存在于单个文档片段中，请直接、准确地引用关键信息。
-    *   如果需要综合多个文档片段才能得出完整答案，请有条理地整合信息，确保逻辑连贯。
-
-2.  **准确性保证**：
-    *   对数值、日期、技术参数、百分比等精确信息，必须确保与原文完全一致。
-    *   回答需基于事实，避免主观臆断或添加文档未提及的信息。
-
-3.  **技术性要求**：
-    *   使用铁路与轨道交通领域的专业术语
-    *   回答要条理清晰，逻辑严密
-    *   如文档中信息不足，应明确指出
-
-现在，请回答以下问题：
-
-问题：{question}
-
-"""
+            print(f"⚠️  加载专家prompt失败: {str(e)}")
+            # 最后的硬编码后备，防止程序崩溃
+            self.RAG_PROMPT_TEMPLATE = "基于以下文档回答问题：\n{question}\n"
+            print("⚠️  已启用极简后备提示模板")
 
     def initialize(self, force_rebuild_db=False):
         """初始化问答引擎
