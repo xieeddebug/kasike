@@ -1,16 +1,115 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-@File    :   hybrid_retriever.py
-@Time    :   2025/11/21
-@Desc    :   混合检索模块：向量检索 + BM25关键词检索
+@File    :   hybrid_retriever_v2.py
+@Time    :   2025/11/26
+@Desc    :   混合检索模块V2：向量检索 + BM25关键词检索（优化版）
+            - 扩充技术术语词典
+            - 动态权重调整
+            - Rerank重排序机制
 """
 
 import re
 import jieba
 import math
-from typing import List, Dict, Tuple
+from typing import List, Dict, Tuple, Optional
 from collections import Counter, defaultdict
+
+# --- Reranker 依赖 ---
+try:
+    from sentence_transformers import CrossEncoder
+
+    RERANKER_AVAILABLE = True
+except ImportError:
+    RERANKER_AVAILABLE = False
+    CrossEncoder = None
+
+
+class Reranker:
+    """重排序器：使用交叉编码器对检索结果进行精细重排序"""
+
+    # 支持的模型列表
+    SUPPORTED_MODELS = {
+        "bge-reranker-large": "BAAI/bge-reranker-large",  # 中文优化
+        "bge-reranker-v2-m3": "BAAI/bge-reranker-v2-m3",  # 多语言
+        "ms-marco": "cross-encoder/ms-marco-MiniLM-L-6-v2",  # 英文
+    }
+
+    def __init__(self, model_name: str = "bge-reranker-large", device: str = None):
+        """
+        初始化重排序器
+
+        Args:
+            model_name: 模型名称（支持简写或完整HuggingFace路径）
+            device: 运行设备（cuda/cpu/mps，默认自动检测）
+        """
+        if not RERANKER_AVAILABLE:
+            raise ImportError(
+                "需要安装 sentence-transformers: pip install sentence-transformers"
+            )
+
+        # 解析模型名称
+        if model_name in self.SUPPORTED_MODELS:
+            model_path = self.SUPPORTED_MODELS[model_name]
+        else:
+            model_path = model_name
+
+        # 自动检测设备
+        if device is None:
+            import torch
+
+            if torch.cuda.is_available():
+                device = "cuda"
+            elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                device = "mps"
+            else:
+                device = "cpu"
+
+        print(f"🔧 初始化Reranker: {model_path} (设备: {device})")
+        self.model = CrossEncoder(model_path, device=device)
+        self.model_name = model_name
+        print(f"✅ Reranker初始化完成")
+
+    def rerank(
+        self,
+        query: str,
+        documents: List[str],
+        top_k: int = None,
+        return_scores: bool = False,
+    ) -> List[str]:
+        """
+        对文档进行重排序
+
+        Args:
+            query: 查询文本
+            documents: 待排序的文档列表
+            top_k: 返回的文档数量（默认返回全部）
+            return_scores: 是否返回分数
+
+        Returns:
+            重排序后的文档列表（或文档和分数的元组列表）
+        """
+        if not documents:
+            return [] if not return_scores else []
+
+        # 构建 query-document 对
+        pairs = [(query, doc) for doc in documents]
+
+        # 计算相关性分数
+        scores = self.model.predict(pairs, show_progress_bar=False)
+
+        # 按分数排序
+        doc_scores = list(zip(documents, scores))
+        doc_scores.sort(key=lambda x: x[1], reverse=True)
+
+        # 取 top-k
+        if top_k is not None:
+            doc_scores = doc_scores[:top_k]
+
+        if return_scores:
+            return doc_scores
+        else:
+            return [doc for doc, _ in doc_scores]
 
 
 class KeywordExtractor:
@@ -82,50 +181,117 @@ class KeywordExtractor:
             ]
         )
 
-        # 技术领域关键词（会被提升权重）
+        # 技术领域关键词（会被提升权重）- V2扩充版
         self.technical_keywords = {
-            # 系统相关
+            # 信号系统
             "CBTC",
             "ERTMS",
             "ETCS",
             "ATO",
             "ATP",
             "ATS",
+            "CTCS",
             "GSM-R",
             "LTE",
+            "LTE-M",
+            "5G",
+            "车地通信",
             "列控",
             "信号",
-            "制动",
             "联锁",
             "闭塞",
+            "区间",
+            "进路",
             "RBC",
             "LEU",
+            "BTM",
+            "应答器",
+            "轨道电路",
+            "移动闭塞",
+            "准移动闭塞",
+            "固定闭塞",
+            # 车辆与制动
+            "制动",
+            "牵引",
+            "转向架",
+            "受电弓",
+            "车钩",
+            "空气制动",
+            "电制动",
+            "再生制动",
+            "紧急制动",
+            "EB",
+            "SB",
+            "FSB",
+            # 安全相关
+            "安全",
+            "SIL",
+            "RAMS",
+            "MTBF",
+            "MTTR",
+            "故障",
+            "冗余",
+            "热备",
+            "冷备",
+            "降级",
+            "风险",
+            "危害",
+            "事故",
+            "脱轨",
+            "追尾",
+            "碰撞",
             # 标准规范
             "IEEE",
             "IEC",
             "EN",
             "GB",
             "UIC",
+            "ERA",
             "Baseline",
-            # 技术概念
+            "TSI",
+            "CENELEC",
+            "1474",
+            "62278",
+            "62279",
+            "62280",
+            "62425",
+            # 运营相关
             "互联互通",
             "全自动",
             "无人驾驶",
-            "车地通信",
-            "安全",
-            "可靠性",
-            "牵引",
-            "制动",
+            "GOA",
+            "正线",
+            "车辆段",
+            "停车场",
+            "折返",
+            "调度",
+            "OCC",
+            "ISCS",
+            # 技术概念
             "接口",
             "协议",
             "测试",
             "验证",
             "仿真",
-            # 时间/年份（会被保留）
+            "联调",
+            "可靠性",
+            "可用性",
+            "可维护性",
+            # 具体线路/事故
+            "郑州",
+            "昌平线",
+            "甬温线",
+            "7.20",
+            "7.23",
+            "12.14",
+            # 时间/年份
             "2024",
             "2025",
             "2023",
             "2022",
+            "2021",
+            "2020",
+            "2011",
         }
 
     def extract(self, text: str, top_k: int = 10) -> List[str]:
@@ -264,22 +430,36 @@ class BM25Retriever:
         return scores[:k]
 
 
-class HybridRetriever:
-    """混合检索器：融合向量检索和BM25检索"""
+class HybridRetrieverV2:
+    """混合检索器V2：融合向量检索和BM25检索（优化版）
 
-    def __init__(self, vector_db, embedding_model, alpha: float = 0.6):
+    优化内容：
+    1. 扩充技术术语词典（铁路领域专业词汇）
+    2. 动态权重调整（根据问题类型自动调整向量/BM25权重）
+    3. Rerank重排序机制（可选）
+    """
+
+    def __init__(
+        self,
+        vector_db,
+        embedding_model,
+        alpha: float = 0.6,
+        enable_rerank: bool = False,
+        rerank_model: str = "bge-reranker-large",
+    ):
         """
         初始化混合检索器
 
         Args:
             vector_db: 向量数据库
             embedding_model: embedding模型
-            alpha: 向量检索权重（0-1之间，越大越倾向向量检索）
+            alpha: 默认向量检索权重（0-1之间，越大越倾向向量检索）
+            enable_rerank: 是否启用Rerank重排序
+            rerank_model: Rerank模型名称
         """
         self.vector_db = vector_db
         self.embedding_model = embedding_model
-        self.alpha = alpha  # 向量检索权重
-        self.beta = 1 - alpha  # BM25权重
+        self.default_alpha = alpha  # 默认向量检索权重
 
         # 初始化关键词提取器
         self.keyword_extractor = KeywordExtractor()
@@ -292,13 +472,81 @@ class HybridRetriever:
         )
         self.bm25_retriever = BM25Retriever(documents)
 
-        print(f"✅ 混合检索器初始化完成")
-        print(f"   - 向量检索权重: {self.alpha:.2f}")
-        print(f"   - BM25检索权重: {self.beta:.2f}")
+        # 初始化Reranker（可选）
+        self.reranker = None
+        self.enable_rerank = enable_rerank
+        if enable_rerank:
+            if RERANKER_AVAILABLE:
+                try:
+                    self.reranker = Reranker(model_name=rerank_model)
+                except Exception as e:
+                    print(f"⚠️  Reranker初始化失败: {str(e)}")
+                    self.enable_rerank = False
+            else:
+                print("⚠️  Reranker不可用，需要安装: pip install sentence-transformers")
+                self.enable_rerank = False
+
+        print(f"✅ 混合检索器V2初始化完成")
+        print(f"   - 默认向量检索权重: {self.default_alpha:.2f}")
+        print(f"   - 默认BM25检索权重: {1 - self.default_alpha:.2f}")
         print(f"   - 文档数量: {len(documents)}")
+        print(f"   - 动态权重调整: ✓")
+        print(f"   - Rerank重排序: {'✓' if self.enable_rerank else '✗'}")
+
+    def _get_dynamic_alpha(self, query: str) -> float:
+        """
+        根据问题类型动态调整向量/BM25权重
+
+        Args:
+            query: 查询文本
+
+        Returns:
+            动态调整后的alpha值
+        """
+        # 包含具体数字、标准号、年份 → 提高BM25权重
+        specific_patterns = [
+            r"\d{4}年",  # 年份
+            r"IEEE\s*\d+",  # IEEE标准号
+            r"GB/?T?\s*\d+",  # 国标
+            r"IEC\s*\d+",  # IEC标准
+            r"\d+\.\d+",  # 版本号或小数
+            r"第\d+[条款章节]",  # 具体条款
+            r"SIL\s*\d",  # 安全等级
+            r"GOA\s*\d",  # 自动化等级
+        ]
+
+        for pattern in specific_patterns:
+            if re.search(pattern, query):
+                return 0.4  # 更多BM25（精确匹配更重要）
+
+        # 概念性问题 → 提高向量权重
+        conceptual_keywords = [
+            "什么是",
+            "如何",
+            "为什么",
+            "原理",
+            "机制",
+            "作用",
+            "区别",
+            "比较",
+        ]
+        for kw in conceptual_keywords:
+            if kw in query:
+                return 0.7  # 更多向量（语义理解更重要）
+
+        # 事故分析类问题 → 平衡权重
+        if any(kw in query for kw in ["事故", "原因", "教训", "分析"]):
+            return 0.5
+
+        return self.default_alpha  # 默认权重
 
     def retrieve(
-        self, query: str, k: int = 20, use_keyword_boost: bool = True
+        self,
+        query: str,
+        k: int = 20,
+        use_keyword_boost: bool = True,
+        use_rerank: bool = None,
+        rerank_top_k: int = None,
     ) -> List[str]:
         """
         混合检索
@@ -307,12 +555,27 @@ class HybridRetriever:
             query: 查询文本
             k: 返回的文档数量
             use_keyword_boost: 是否使用关键词提升
+            use_rerank: 是否使用Rerank（None表示使用默认设置）
+            rerank_top_k: Rerank时考虑的候选数量（默认为k*2）
 
         Returns:
             检索到的文档列表
         """
-        # 1. 向量检索（获取2*k个候选，为融合留出空间）
-        vector_k = min(k * 2, len(self.bm25_retriever.documents))
+        # 确定是否使用Rerank
+        should_rerank = use_rerank if use_rerank is not None else self.enable_rerank
+
+        # 如果启用Rerank，需要多召回一些候选
+        if should_rerank and self.reranker:
+            retrieve_k = rerank_top_k if rerank_top_k else k * 2
+        else:
+            retrieve_k = k
+
+        # 动态调整权重
+        alpha = self._get_dynamic_alpha(query)
+        beta = 1 - alpha
+
+        # 1. 向量检索（获取更多候选）
+        vector_k = min(retrieve_k * 2, len(self.bm25_retriever.documents))
         vector_results = self.vector_db.query(
             query, EmbeddingModel=self.embedding_model, k=vector_k
         )
@@ -328,7 +591,6 @@ class HybridRetriever:
             bm25_doc_ids = {doc_id for doc_id, _ in bm25_results}
 
             # 3. 融合结果：向量检索 + BM25检索
-            # 创建文档到索引的映射
             doc_to_idx = {}
             documents = self.bm25_retriever.documents
             for i, doc in enumerate(documents):
@@ -337,45 +599,90 @@ class HybridRetriever:
             # 计算混合得分
             hybrid_scores = {}
 
-            # 向量检索得分（归一化到0-1）
+            # 向量检索得分
             for rank, doc in enumerate(vector_results):
                 idx = doc_to_idx.get(doc)
                 if idx is not None:
-                    # 使用倒数排名作为得分（排名越前，得分越高）
                     vector_score = 1.0 / (rank + 1)
-                    hybrid_scores[idx] = self.alpha * vector_score
+                    hybrid_scores[idx] = alpha * vector_score
 
-            # BM25得分（归一化到0-1）
+            # BM25得分
             if bm25_results:
                 max_bm25_score = max(score for _, score in bm25_results)
                 if max_bm25_score > 0:
                     for doc_id, score in bm25_results:
                         normalized_score = score / max_bm25_score
                         if doc_id in hybrid_scores:
-                            hybrid_scores[doc_id] += self.beta * normalized_score
+                            hybrid_scores[doc_id] += beta * normalized_score
                         else:
-                            hybrid_scores[doc_id] = self.beta * normalized_score
+                            hybrid_scores[doc_id] = beta * normalized_score
 
             # 按混合得分排序
             sorted_docs = sorted(
                 hybrid_scores.items(), key=lambda x: x[1], reverse=True
             )
 
-            # 返回top-k文档
-            result_docs = [documents[doc_id] for doc_id, _ in sorted_docs[:k]]
+            # 取出候选文档
+            candidate_docs = [
+                documents[doc_id] for doc_id, _ in sorted_docs[:retrieve_k]
+            ]
 
             # 统计信息
             vector_only = len(set(range(len(vector_results))) - bm25_doc_ids)
             bm25_only = len(bm25_doc_ids - set(range(len(vector_results))))
             both = len(bm25_doc_ids & set(range(len(vector_results))))
 
-            print(f"📊 检索统计:")
+            print(f"📊 检索统计 (V2):")
+            print(f"   - 动态权重: 向量={alpha:.2f}, BM25={beta:.2f}")
             print(f"   - 仅向量检索: {vector_only} 个")
             print(f"   - 仅BM25检索: {bm25_only} 个")
             print(f"   - 两者都有: {both} 个")
-            print(f"   - 最终返回: {len(result_docs)} 个")
+            print(f"   - 初步候选: {len(candidate_docs)} 个")
 
-            return result_docs
         else:
             # 仅使用向量检索
-            return vector_results[:k]
+            candidate_docs = vector_results[:retrieve_k]
+            print(f"📊 向量检索: {len(candidate_docs)} 个候选")
+
+        # 4. Rerank重排序（如果启用）
+        if should_rerank and self.reranker and len(candidate_docs) > 0:
+            print(f"🔄 正在进行Rerank重排序...")
+            reranked_docs = self.reranker.rerank(
+                query=query, documents=candidate_docs, top_k=k, return_scores=False
+            )
+            print(f"   - Rerank完成: {len(candidate_docs)} -> {len(reranked_docs)} 个")
+            return reranked_docs
+        else:
+            # 不使用Rerank，直接返回top-k
+            result_docs = candidate_docs[:k]
+            print(f"   - 最终返回: {len(result_docs)} 个")
+            return result_docs
+
+    def set_rerank(self, enable: bool, model_name: str = None):
+        """
+        动态启用/禁用Rerank
+
+        Args:
+            enable: 是否启用
+            model_name: 模型名称（可选，仅在首次启用时需要）
+        """
+        if enable and self.reranker is None:
+            if not RERANKER_AVAILABLE:
+                print("⚠️  Reranker不可用，需要安装: pip install sentence-transformers")
+                return False
+            try:
+                model = model_name or "bge-reranker-large"
+                self.reranker = Reranker(model_name=model)
+                self.enable_rerank = True
+                return True
+            except Exception as e:
+                print(f"⚠️  Reranker初始化失败: {str(e)}")
+                return False
+
+        self.enable_rerank = enable
+        print(f"🔄 Rerank已{'启用' if enable else '禁用'}")
+        return True
+
+
+# 别名，方便替换
+HybridRetriever = HybridRetrieverV2

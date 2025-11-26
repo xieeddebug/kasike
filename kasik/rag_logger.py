@@ -182,7 +182,9 @@ class RAGLogger:
                 f.write("=" * 100 + "\n\n")
 
                 for i, entry in enumerate(log_entries, 1):
-                    if entry.get("type") == "answer_generation":
+                    entry_type = entry.get("type", "retrieval")
+
+                    if entry_type == "answer_generation":
                         # 答案生成日志
                         f.write(f"\n{'=' * 100}\n")
                         f.write(f"[{i}] 答案生成 - {entry.get('timestamp', 'N/A')}\n")
@@ -195,6 +197,23 @@ class RAGLogger:
                             f.write(
                                 f"生成耗时: {entry.get('generation_time', 0):.2f}秒\n"
                             )
+
+                    elif entry_type == "pdf_processing":
+                        # PDF处理日志
+                        f.write(f"\n{'=' * 100}\n")
+                        f.write(f"[{i}] PDF处理 - {entry.get('timestamp', 'N/A')}\n")
+                        f.write(f"{'=' * 100}\n")
+                        f.write(f"文件名: {entry.get('file_name', 'N/A')}\n")
+                        f.write(f"处理方式: {entry.get('method', 'N/A')}\n")
+                        f.write(f"状态: {entry.get('status', 'N/A')}\n")
+                        f.write(f"总页数: {entry.get('page_count', 0)}\n")
+                        f.write(f"成功页数: {entry.get('success_pages', 0)}\n")
+                        f.write(f"提取字符数: {entry.get('char_count', 0)}\n")
+                        f.write(f"生成块数: {entry.get('chunk_count', 0)}\n")
+                        f.write(f"处理耗时: {entry.get('processing_time', 0)}秒\n")
+                        if entry.get("error_msg"):
+                            f.write(f"错误信息: {entry.get('error_msg')}\n")
+
                     else:
                         # RAG检索日志
                         f.write(f"\n{'=' * 100}\n")
@@ -224,17 +243,99 @@ class RAGLogger:
                 f.write(f"\n\n{'=' * 100}\n")
                 f.write("统计摘要\n")
                 f.write(f"{'=' * 100}\n")
-                f.write(f"总查询次数: {self.stats['total_queries']}\n")
-                f.write(f"总检索文档数: {self.stats['total_retrievals']}\n")
-                f.write(f"平均Top-K: {self.stats['avg_top_k']:.2f}\n")
-                f.write(f"开始时间: {self.stats['start_time']}\n")
+
+                # PDF处理统计
+                if self.stats.get("pdf_processed", 0) > 0:
+                    f.write(f"\n📄 PDF处理统计:\n")
+                    f.write(f"   处理文件数: {self.stats.get('pdf_processed', 0)}\n")
+                    f.write(f"   总页数: {self.stats.get('pdf_total_pages', 0)}\n")
+                    f.write(f"   总字符数: {self.stats.get('pdf_total_chars', 0)}\n")
+                    f.write(f"   总文档块数: {self.stats.get('pdf_total_chunks', 0)}\n")
+                    if self.stats.get("pdf_methods"):
+                        f.write(f"   处理方式分布: {self.stats.get('pdf_methods')}\n")
+
+                # RAG检索统计
+                f.write(f"\n🔍 RAG检索统计:\n")
+                f.write(f"   总查询次数: {self.stats['total_queries']}\n")
+                f.write(f"   总检索文档数: {self.stats['total_retrievals']}\n")
+                f.write(f"   平均Top-K: {self.stats['avg_top_k']:.2f}\n")
+
+                f.write(f"\n⏱️ 时间信息:\n")
+                f.write(f"   开始时间: {self.stats['start_time']}\n")
                 if "end_time" in self.stats:
-                    f.write(f"结束时间: {self.stats['end_time']}\n")
+                    f.write(f"   结束时间: {self.stats['end_time']}\n")
 
             print(f"📄 可读日志已导出: {output_file}")
 
         except Exception as e:
             print(f"⚠️  导出可读日志时出错: {str(e)}")
+
+    def log_pdf_processing(
+        self,
+        file_path: str,
+        method: str,
+        page_count: int = 0,
+        success_pages: int = 0,
+        char_count: int = 0,
+        chunk_count: int = 0,
+        processing_time: float = 0,
+        status: str = "success",
+        error_msg: str = None,
+    ):
+        """
+        记录PDF处理日志
+
+        Args:
+            file_path: PDF文件路径
+            method: 处理方式 (OCR/PyMuPDF/pdfplumber/unstructured)
+            page_count: 总页数
+            success_pages: 成功处理的页数
+            char_count: 提取的字符数
+            chunk_count: 生成的文档块数
+            processing_time: 处理耗时（秒）
+            status: 状态 (success/failed/timeout/fallback)
+            error_msg: 错误信息（可选）
+        """
+        try:
+            import os
+
+            log_entry = {
+                "timestamp": datetime.now().isoformat(),
+                "session_id": self.session_id,
+                "type": "pdf_processing",
+                "file_name": os.path.basename(file_path),
+                "file_path": file_path,
+                "method": method,
+                "page_count": page_count,
+                "success_pages": success_pages,
+                "char_count": char_count,
+                "chunk_count": chunk_count,
+                "processing_time": round(processing_time, 2),
+                "status": status,
+                "error_msg": error_msg,
+            }
+
+            with open(self.log_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+
+            # 更新统计
+            if "pdf_processed" not in self.stats:
+                self.stats["pdf_processed"] = 0
+                self.stats["pdf_total_pages"] = 0
+                self.stats["pdf_total_chars"] = 0
+                self.stats["pdf_total_chunks"] = 0
+                self.stats["pdf_methods"] = {}
+
+            self.stats["pdf_processed"] += 1
+            self.stats["pdf_total_pages"] += page_count
+            self.stats["pdf_total_chars"] += char_count
+            self.stats["pdf_total_chunks"] += chunk_count
+            self.stats["pdf_methods"][method] = (
+                self.stats["pdf_methods"].get(method, 0) + 1
+            )
+
+        except Exception as e:
+            print(f"⚠️  记录PDF处理日志时出错: {str(e)}")
 
     def get_statistics(self) -> Dict[str, Any]:
         """获取日志统计信息"""

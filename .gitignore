@@ -88,3 +88,5 @@ AI_database/
 
 *.zip
 
+cursor.md
+tmp/

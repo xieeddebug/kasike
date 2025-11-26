@@ -156,6 +156,7 @@ class PromptNames:
     """Prompt名称常量"""
 
     EXPERT_RAG = "expert_rag_prompt"  # 专家RAG提示
+    BASIC_RAG = "expert_rag_prompt"  # 基础RAG提示（别名，实际使用expert_rag_prompt）
 
 
 if __name__ == "__main__":

@@ -6,6 +6,18 @@ Q&A System Main Runner - Solves Import Path Issues
 
 import sys
 import os
+import warnings
+
+# 设置环境变量，抑制各种警告
+os.environ["TOKENIZERS_PARALLELISM"] = "false"  # 禁用tokenizers并行警告
+os.environ["PYTHONWARNINGS"] = "ignore"  # 抑制Python警告
+
+# 抑制特定的警告
+warnings.filterwarnings("ignore", category=UserWarning)
+warnings.filterwarnings("ignore", message=".*pkg_resources.*")
+warnings.filterwarnings("ignore", message=".*tokenizers.*")
+warnings.filterwarnings("ignore", message=".*resource_tracker.*")
+warnings.filterwarnings("ignore", message=".*leaked.*semaphore.*")
 
 # 修复Python导入路径问题
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -17,6 +29,22 @@ paths_to_add = [current_dir, utils_dir, parent_dir]
 for path in paths_to_add:
     if path not in sys.path:
         sys.path.insert(0, path)
+
+# 抑制 multiprocessing 资源追踪警告（在导入前）
+try:
+    import multiprocessing.resource_tracker as resource_tracker_module
+
+    original_register = getattr(resource_tracker_module, "register", None)
+    if original_register:
+
+        def silent_register(name, rtype):
+            if rtype == "semaphore":
+                return
+            return original_register(name, rtype)
+
+        resource_tracker_module.register = silent_register
+except:
+    pass
 
 # 安全导入所有模块
 try:

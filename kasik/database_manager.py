@@ -16,7 +16,7 @@ if utils_dir not in sys.path:
     sys.path.insert(0, utils_dir)
 
 from VectorBase import VectorStore
-from utils_ocr import ReadFiles  # 使用全OCR版本
+from utils import ReadFiles  # 使用utils.py
 from Embeddings import LocalEmbedding
 from config import config
 from text_cleaner import clean_documents_for_embedding
@@ -45,7 +45,11 @@ class VectorDatabaseManager:
         document_file = os.path.join(self.storage_path, "document.json")
         vectors_file = os.path.join(self.storage_path, "vectors.json")
 
-        if os.path.exists(document_file) and os.path.exists(vectors_file) and not force_rebuild:
+        if (
+            os.path.exists(document_file)
+            and os.path.exists(vectors_file)
+            and not force_rebuild
+        ):
             try:
                 vector = VectorStore()
                 vector.load_vector(self.storage_path)
@@ -68,8 +72,7 @@ class VectorDatabaseManager:
         try:
             reader = ReadFiles(self.data_path)
             docs = reader.get_content(
-                max_token_len=config.MAX_TOKEN_LEN,
-                cover_content=config.COVER_CONTENT
+                max_token_len=config.MAX_TOKEN_LEN, cover_content=config.COVER_CONTENT
             )
             print(f"✅ 文档分块完成，共 {len(docs)} 个块")
 
@@ -119,10 +122,11 @@ class VectorDatabaseManager:
 
             # 检查文件大小和内容
             import json
-            with open(document_file, 'r', encoding='utf-8') as f:
+
+            with open(document_file, "r", encoding="utf-8") as f:
                 documents = json.load(f)
 
-            with open(vectors_file, 'r', encoding='utf-8') as f:
+            with open(vectors_file, "r", encoding="utf-8") as f:
                 vectors = json.load(f)
 
             # 验证文档数和向量数一致
@@ -139,20 +143,21 @@ class VectorDatabaseManager:
 
             if os.path.exists(document_file):
                 import json
-                with open(document_file, 'r', encoding='utf-8') as f:
+
+                with open(document_file, "r", encoding="utf-8") as f:
                     documents = json.load(f)
 
                 return {
-                    'document_count': len(documents),
-                    'total_tokens': sum(len(doc.split()) for doc in documents),
-                    'storage_size': os.path.getsize(document_file)
+                    "document_count": len(documents),
+                    "total_tokens": sum(len(doc.split()) for doc in documents),
+                    "storage_size": os.path.getsize(document_file),
                 }
             else:
-                return {'document_count': 0, 'total_tokens': 0, 'storage_size': 0}
+                return {"document_count": 0, "total_tokens": 0, "storage_size": 0}
 
         except Exception as e:
             print(f"⚠️  获取数据库统计信息失败: {str(e)}")
-            return {'document_count': 0, 'total_tokens': 0, 'storage_size': 0}
+            return {"document_count": 0, "total_tokens": 0, "storage_size": 0}
 
 
 # 全局数据库管理器实例

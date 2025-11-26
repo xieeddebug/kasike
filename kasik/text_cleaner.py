@@ -24,13 +24,18 @@ def clean_text_for_llm(text):
         return ""
 
     # 1. 处理unicode控制字符和零宽字符
-    # 移除控制字符（除了空格类控制字符）
+    # 移除控制字符（除了换行和制表符）
     cleaned_text = "".join(
         char
         for char in text
-        if unicodedata.category(char)
-        not in ["Cc", "Cf", "Cs", "Co", "Cn", "​", "‌", "‍", "﻿", "‎", "‏"]
+        if unicodedata.category(char) not in ["Cc", "Cf", "Cs", "Co", "Cn"]
+        or char in ["\n", "\t", " "]  # 保留换行、制表符和空格
     )
+
+    # 额外移除零宽字符
+    zero_width_chars = ["\u200b", "\u200c", "\u200d", "\ufeff", "\u200e", "\u200f"]
+    for zw in zero_width_chars:
+        cleaned_text = cleaned_text.replace(zw, "")
 
     # 2. 移除可能导致API拒绝的符号
     # 版权和商标符号可能导致某些API（如DeepSeek）返回400错误
@@ -65,13 +70,10 @@ def clean_text_for_llm(text):
 
     # 3. 标准化unicode（转换不同的引号、破折号等）
     cleaned_text = (
-        cleaned_text.replace('"', '"')  # 左双引号
-        .replace('"', '"')  # 右双引号
-        .replace(
-            """, "'")   # 左单引号
-        .replace(""",
-            "'",
-        )  # 右单引号
+        cleaned_text.replace('"', '"')  # 左双引号 → 普通双引号
+        .replace('"', '"')  # 右双引号 → 普通双引号
+        .replace("'", "'")  # 左单引号 → 普通单引号
+        .replace("'", "'")  # 右单引号 → 普通单引号
         .replace("—", "-")  # em dash → dash
         .replace("–", "-")  # en dash → dash
         .replace("…", "...")  # 省略号
@@ -88,8 +90,8 @@ def clean_text_for_llm(text):
     # 4. 移除不可打印的ANSI转义字符
     cleaned_text = re.sub(r"\x1b\[[0-9;]*[mK]", "", cleaned_text)  # ANSI转义序列
     cleaned_text = re.sub(
-        r"\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f", "", cleaned_text
-    )  # 其他控制字符
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", cleaned_text
+    )  # 其他控制字符（注意方括号构成字符类）
 
     # 5. 规范化空白字符（不要移除换行符，只移除多余空格）
     # 保留换行符用于分离不同的文档片段
@@ -151,8 +153,8 @@ def clean_documents_for_embedding(documents):
         # 移除严重的问题字符，但保留大多数格式
         clean_doc = doc
         clean_doc = re.sub(
-            r"\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f", "", clean_doc
-        )  # 控制字符
+            r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", clean_doc
+        )  # 控制字符（注意方括号构成字符类）
         clean_doc = re.sub(r"[ \t]+", " ", clean_doc)  # 多余空格
         clean_doc = re.sub(r"\n\s*\n\s*\n+", "\n\n", clean_doc)  # 多余连续换行
         clean_doc = clean_doc.strip()

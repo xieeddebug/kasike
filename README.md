@@ -43,7 +43,40 @@
 
 ---
 
-## 🚀 快速开始
+## 🚀 一键复现方案
+
+### 快速复现（推荐）
+
+如果你只想快速复现答题结果，按以下步骤操作：
+
+```bash
+# 1. 进入项目目录
+cd 喀斯特
+
+# 2. 激活虚拟环境
+source kasik/venv/bin/activate
+
+# 3. 配置API密钥（创建 .env 文件）
+cat > .env << 'EOF'
+CLOUD_MODEL=DeepSeek-R1
+CLOUD_API_KEY=你的API_KEY
+CLOUD_BASE_URL=https://ai.api.coregpu.cn/v1
+EOF
+
+# 4. 运行答题系统
+cd kasik
+python main_runner.py
+
+# 5. 转换为提交格式
+cd ..
+python scripts/convert_to_template.py result/answers_最新时间戳.json
+```
+
+运行完成后，提交文件位于：`result/template_format.json`
+
+---
+
+## 📦 完整安装步骤
 
 ### 1. 环境准备
 
@@ -99,18 +132,18 @@ ls AI_database/
 ### 4. 运行答题系统
 
 ```bash
+# 激活虚拟环境（每次新开终端都需要）
+source kasik/venv/bin/activate
+
+# 进入运行目录
 cd kasik
-source venv/bin/activate
-export TOKENIZERS_PARALLELISM=false  # 避免警告信息
 
 # 运行主程序
 python main_runner.py
 
-# 或者列出所有题目
-python main_runner.py --list
-
-# 或者测试系统
-python main_runner.py --test
+# 其他命令
+python main_runner.py --list   # 列出所有题目
+python main_runner.py --test   # 测试系统模块
 ```
 
 **首次运行**：
@@ -123,6 +156,26 @@ python main_runner.py --test
 - 直接加载本地向量数据库
 - 秒级启动
 - 自动生成RAG检索日志
+
+### 5. 格式转换与提交
+
+答题完成后，需要将结果转换为比赛要求的格式：
+
+```bash
+# 回到项目根目录
+cd ..
+
+# 转换为提交格式（替换为实际的文件名）
+python scripts/convert_to_template.py result/answers_20251125_173645.json
+
+# 输出文件
+# result/template_format.json  ← 这就是提交文件
+```
+
+**转换脚本说明**：
+- 输入：`answers_*.json`（包含完整信息）
+- 输出：`template_format.json`（仅保留 question, retrieved_contexts, answer）
+- 自动统计：问题数量、召回片段数、平均召回数
 
 ---
 
@@ -405,6 +458,7 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 - [x] **自动重试机制** - API调用失败自动处理
 - [x] **CSV导出** - 问答对CSV格式导出
 - [x] **统计分析** - 详细的性能统计
+- [x] **格式转换工具** - 一键转换为比赛提交格式
 
 ## 🚧 TODO
 
@@ -422,9 +476,9 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 
 - **代码行数**：~3000+ 行
 - **支持文档**：100+ PDF文件
-- **向量数据**：9524 个文档块
-- **问答成功率**：100%（10/10题）
-- **平均Token消耗**：~41,000/次
+- **向量数据**：9550 个文档块
+- **问答成功率**：100%（15/15题）
+- **平均召回片段**：20 个/题
 
 ---
 
@@ -447,6 +501,6 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 
 ---
 
-**最后更新**：2025-11-20
-**版本**：v2.0
+**最后更新**：2025-11-26
+**版本**：v2.1
 

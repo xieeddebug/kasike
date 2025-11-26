@@ -13,6 +13,7 @@ import warnings
 import atexit
 import time
 import re
+import gc
 from typing import Dict, List, Optional, Tuple, Union
 
 import markdown
@@ -53,6 +54,36 @@ except ImportError:  # pragma: no cover
 
 # --- 全局配置 ---
 enc = tiktoken.get_encoding("cl100k_base")
+
+# --- 日志记录器 ---
+_pdf_logger = None
+
+def get_pdf_logger():
+    """获取PDF处理日志记录器"""
+    global _pdf_logger
+    if _pdf_logger is None:
+        try:
+            # 尝试导入kasik的日志记录器
+            import sys
+            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            kasik_dir = os.path.join(base_dir, "kasik")
+            if kasik_dir not in sys.path:
+                sys.path.insert(0, kasik_dir)
+            from rag_logger import get_rag_logger
+            _pdf_logger = get_rag_logger(log_dir=os.path.join(base_dir, "log"))
+        except Exception as e:
+            print(f"⚠️  无法加载日志记录器: {str(e)}")
+            _pdf_logger = None
+    return _pdf_logger
+
+def log_pdf_processing(**kwargs):
+    """记录PDF处理日志"""
+    logger = get_pdf_logger()
+    if logger:
+        try:
+            logger.log_pdf_processing(**kwargs)
+        except Exception as e:
+            print(f"⚠️  记录PDF日志失败: {str(e)}")
 
 # --- 资源管理辅助函数 ---
 
@@ -97,11 +128,13 @@ def _suppress_multiprocessing_warnings():
     )
 
 def _cleanup_on_exit():
-    """程序退出时清理multiprocessing资源"""
+    """程序退出时清理资源"""
+    # 强制垃圾回收，清理所有未释放的资源
+    gc.collect()
+    
     # 注意：不要调用 multiprocessing.util._cleanup_tests()
     # 这是一个内部测试函数，调用它会清空资源注册表，导致正常的资源释放回调无法执行
     # 从而反而触发 resource_tracker 的"资源泄露"警告
-    pass
 
 # 注册警告抑制和清理函数
 _suppress_multiprocessing_warnings()
@@ -186,82 +219,173 @@ class PDFProcessor:
     """处理PDF文件的各种策略"""
 
     @staticmethod
-    def extract_text_with_fitz(file_path: str) -> str:
+    def extract_text_with_fitz(file_path: str, log_result: bool = False) -> str:
         """使用PyMuPDF提取PDF文本（降级方案）"""
         if fitz is None:
             return ""
+        start_time = time.time()
         try:
             doc = fitz.open(file_path)
             text = ""
+            page_count = len(doc)
             for page in doc:
                 text += page.get_text()
             doc.close()
+            
+            if log_result:
+                log_pdf_processing(
+                    file_path=file_path, method="PyMuPDF",
+                    page_count=page_count, success_pages=page_count, char_count=len(text),
+                    processing_time=time.time()-start_time, status="success"
+                )
             return text
         except Exception as e:
             print(f"⚠️  PyMuPDF文本提取失败: {str(e)}")
+            if log_result:
+                log_pdf_processing(
+                    file_path=file_path, method="PyMuPDF",
+                    page_count=0, success_pages=0, char_count=0,
+                    processing_time=time.time()-start_time, status="failed", error_msg=str(e)[:200]
+                )
             return ""
 
     @classmethod
     def read_pdf_ocr(cls, file_path: str, lang: str = "chi_sim+eng", dpi: int = 200, timeout: int = 600) -> str:
-        """全OCR版本的PDF读取 - 带超时机制"""
+        """全OCR版本的PDF读取 - 逐页处理避免资源泄漏"""
         if pytesseract is None or convert_from_path is None:
             raise ImportError("需要安装 pytesseract 和 pdf2image")
 
         print(f"📷 使用Tesseract OCR处理: {os.path.basename(file_path)} (超时: {timeout}秒)")
         start_time = time.time()
-        images = None
+        total_pages = 0
+        success_count = 0
         
         try:
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", category=UserWarning)
-                if time.time() - start_time > timeout:
-                    raise TimeoutError(f"PDF转图片阶段已超时（>{timeout}秒）")
-                
-                images = convert_from_path(
-                    file_path,
-                    dpi=dpi,
-                    thread_count=1,
-                    strict=False,
+            # 先获取PDF总页数
+            total_pages = cls._get_pdf_page_count(file_path)
+            if total_pages == 0:
+                print(f"⚠️  无法获取PDF页数，降级为文本提取...")
+                result = cls._fallback_to_fitz(file_path)
+                log_pdf_processing(
+                    file_path=file_path, method="PyMuPDF(fallback)", 
+                    page_count=0, success_pages=0, char_count=len(result),
+                    processing_time=time.time()-start_time, status="fallback"
                 )
+                return result
             
-            elapsed = time.time() - start_time
-            if elapsed > timeout:
-                raise TimeoutError(f"PDF转图片已超时（{elapsed:.1f}秒 > {timeout}秒）")
+            print(f"   📄 PDF共 {total_pages} 页，采用逐页OCR处理...")
             
-            print(f"   ✅ 转换为 {len(images)} 页图片 (DPI={dpi})，耗时 {elapsed:.1f}秒")
-
             all_text = []
-            success_count = 0
-
-            for i, image in enumerate(images, 1):
+            
+            # 逐页处理，避免一次性加载所有页面
+            for page_num in range(1, total_pages + 1):
                 elapsed = time.time() - start_time
                 if elapsed > timeout:
                     print(f"⏰ OCR处理超时（{elapsed:.1f}秒 > {timeout}秒），降级为文本提取...")
-                    cls._cleanup_images(images, i-1)
-                    return cls._fallback_to_fitz(file_path)
+                    gc.collect()
+                    result = cls._fallback_to_fitz(file_path)
+                    log_pdf_processing(
+                        file_path=file_path, method="OCR->PyMuPDF(timeout)",
+                        page_count=total_pages, success_pages=success_count, char_count=len(result),
+                        processing_time=time.time()-start_time, status="timeout"
+                    )
+                    return result
                 
                 try:
-                    text = pytesseract.image_to_string(image, lang=lang)
-                    if text.strip():
-                        all_text.append(f"第{i}页内容:\n{text.strip()}\n")
-                        success_count += 1
-                    del image
+                    # 逐页转换，每次只处理一页
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", category=UserWarning)
+                        images = convert_from_path(
+                            file_path,
+                            dpi=dpi,
+                            first_page=page_num,
+                            last_page=page_num,
+                            thread_count=1,
+                            strict=False,
+                            use_pdftocairo=True,  # 使用pdftocairo更稳定
+                        )
+                    
+                    if images:
+                        image = images[0]
+                        try:
+                            text = pytesseract.image_to_string(image, lang=lang)
+                            if text.strip():
+                                all_text.append(f"第{page_num}页内容:\n{text.strip()}\n")
+                                success_count += 1
+                        finally:
+                            # 正确关闭和释放图片资源
+                            image.close()
+                            del image
+                        
+                        # 清理images列表
+                        images.clear()
+                        del images
+                    
+                    # 每处理5页强制垃圾回收一次
+                    if page_num % 5 == 0:
+                        gc.collect()
+                        
                 except Exception as e:
-                    print(f"⚠️  第{i}页OCR识别失败: {str(e)}")
+                    print(f"⚠️  第{page_num}页OCR识别失败: {str(e)}")
                     continue
-
+            
+            # 最终垃圾回收
+            gc.collect()
+            
             result = "\n".join(all_text)
-            print(f"✅ OCR完成: 成功识别 {success_count}/{len(images)} 页，耗时 {time.time()-start_time:.1f}秒")
+            processing_time = time.time() - start_time
+            print(f"✅ OCR完成: 成功识别 {success_count}/{total_pages} 页，耗时 {processing_time:.1f}秒")
+            
+            # 记录日志
+            log_pdf_processing(
+                file_path=file_path, method="Tesseract_OCR",
+                page_count=total_pages, success_pages=success_count, char_count=len(result),
+                processing_time=processing_time, status="success"
+            )
             return result
             
         except TimeoutError as e:
             print(f"⏰ {str(e)}，降级为文本提取...")
-            return cls._fallback_to_fitz(file_path)
+            gc.collect()
+            result = cls._fallback_to_fitz(file_path)
+            log_pdf_processing(
+                file_path=file_path, method="OCR->PyMuPDF(timeout)",
+                page_count=total_pages, success_pages=success_count, char_count=len(result),
+                processing_time=time.time()-start_time, status="timeout", error_msg=str(e)
+            )
+            return result
         except Exception as e:
             print(f"⚠️  OCR处理失败: {str(e)}，降级为文本提取...")
-            return cls._fallback_to_fitz(file_path)
-        finally:
-            cls._cleanup_images(images)
+            gc.collect()
+            result = cls._fallback_to_fitz(file_path)
+            log_pdf_processing(
+                file_path=file_path, method="OCR->PyMuPDF(error)",
+                page_count=total_pages, success_pages=success_count, char_count=len(result),
+                processing_time=time.time()-start_time, status="failed", error_msg=str(e)[:200]
+            )
+            return result
+    
+    @staticmethod
+    def _get_pdf_page_count(file_path: str) -> int:
+        """获取PDF总页数"""
+        try:
+            if fitz is not None:
+                doc = fitz.open(file_path)
+                count = len(doc)
+                doc.close()
+                return count
+        except:
+            pass
+        
+        # 备用方案：使用pdfinfo（如果pdf2image可用）
+        try:
+            from pdf2image.pdf2image import pdfinfo_from_path
+            info = pdfinfo_from_path(file_path)
+            return info.get("Pages", 0)
+        except:
+            pass
+        
+        return 0
 
     @classmethod
     def get_tabular_pdf_chunks(cls, file_path: str, max_token_len: int = 600, cover_content: int = 150) -> List[str]:
@@ -270,6 +394,7 @@ class PDFProcessor:
             content = cls.read_pdf_ocr(file_path)
             return TextSplitter.get_chunk(content, max_token_len, cover_content)
 
+        start_time = time.time()
         try:
             elements = partition_pdf(
                 file_path,
@@ -278,9 +403,11 @@ class PDFProcessor:
                 extract_tables=True,
             )
             chunks = []
+            total_chars = 0
             for element in elements:
                 category = getattr(element, "category", None) or getattr(element, "type", None)
                 text = getattr(element, "text", "") or ""
+                total_chars += len(text)
 
                 if category == "Table":
                     chunks.append(cls._process_table_element(element, text))
@@ -290,9 +417,18 @@ class PDFProcessor:
 
             if not chunks:
                 raise ValueError("解析结果为空")
+            
+            # 记录日志
+            log_pdf_processing(
+                file_path=file_path, method="unstructured",
+                page_count=len(elements), success_pages=len(elements), 
+                char_count=total_chars, chunk_count=len(chunks),
+                processing_time=time.time()-start_time, status="success"
+            )
             return chunks
 
-        except Exception:
+        except Exception as e:
+            # 降级到OCR
             content = cls.read_pdf_ocr(file_path)
             return TextSplitter.get_chunk(content, max_token_len, cover_content)
 
@@ -318,14 +454,18 @@ class PDFProcessor:
         return text
 
     @staticmethod
-    def _cleanup_images(images, start_idx=0):
+    def _cleanup_images(images):
+        """安全清理图片资源"""
         if images:
-            for j in range(start_idx, len(images)):
+            for img in images:
                 try:
-                    del images[j]
+                    if hasattr(img, 'close'):
+                        img.close()
                 except:
                     pass
+            images.clear()
             del images
+            gc.collect()
 
 class FileManager:
     """文件操作管理"""
@@ -435,6 +575,7 @@ class ReadFiles:
         save_interval = 10
 
         for idx, (file, file_id) in enumerate(tqdm(remaining_files, desc="处理文件", initial=len(processed_files), total=len(self.file_list)), start=len(processed_files)):
+            file_start_time = time.time()
             try:
                 # 特殊处理第92个PDF
                 file_index = len(processed_files) + processed_count + 1
@@ -442,7 +583,7 @@ class ReadFiles:
                 
                 if is_special_case:
                     print(f"📌 检测到第92个文件，强制使用PyMuPDF: {os.path.basename(file)}")
-                    content = PDFProcessor.extract_text_with_fitz(file)
+                    content = PDFProcessor.extract_text_with_fitz(file, log_result=True)
                     if content.strip(): print(f"✅ PyMuPDF提取完成，{len(content)} 字符")
                     chunk_content = TextSplitter.get_chunk(content, max_token_len, cover_content)
                 
@@ -462,6 +603,14 @@ class ReadFiles:
 
             except Exception as e:
                 print(f"\n⚠️  警告：文件 {os.path.basename(file)} 处理失败: {str(e)[:100]}")
+                # 记录失败日志
+                if file.lower().endswith(".pdf"):
+                    log_pdf_processing(
+                        file_path=file, method="unknown",
+                        page_count=0, success_pages=0, char_count=0,
+                        processing_time=time.time()-file_start_time, 
+                        status="failed", error_msg=str(e)[:200]
+                    )
                 continue
 
         if resume:

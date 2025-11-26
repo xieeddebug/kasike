@@ -52,16 +52,20 @@ class BaseModel:
 
 
 class OpenAIChat(BaseModel):
-    def __init__(self, model: str = "deepseek") -> None:
+    def __init__(self, model: str = "deepseek", max_retries: int = 3, retry_delay: float = 5.0) -> None:
         self.model = model
+        self.max_retries = max_retries
+        self.retry_delay = retry_delay
 
     def chat(self, prompt: str, history: List[dict], content: str) -> str:
         """
-        统一封装的聊天调用：
+        统一封装的聊天调用（带重试机制）：
         - 模型名优先级：CLOUD_MODEL > OPENAI_API_MODEL > self.model
         - Key / Base URL 优先级：CLOUD_* > OPENAI_*
-        这样你既可以用 CLOUD_*，也可以直接沿用 OPENAI_* 的配置。
+        - 支持自动重试（针对 502/503/504 等服务器错误）
         """
+        import time
+        
         # 选择模型名称
         model_name = (
             os.getenv("CLOUD_MODEL") or os.getenv("OPENAI_API_MODEL") or self.model
@@ -84,6 +88,7 @@ class OpenAIChat(BaseModel):
             temperature=0.7,
             max_tokens=4096,  # 输出上限，远低于上下文 128k
             streaming=False,  # 非流式输出，更稳定
+            request_timeout=120,  # 设置超时时间为120秒
         )
 
         # 构造最终要发送给模型的内容
@@ -97,32 +102,60 @@ class OpenAIChat(BaseModel):
         else:
             messages = [HumanMessage(content=final_content)]
 
-        try:
-            # 使用LangChain进行对话
-            response = llm.invoke(messages)
-            return response.content
-        except Exception as e:
-            # 增强错误日志，方便排查 400 等问题
-            err_prefix = "LLM 调用异常: " + repr(e)[:300]
-            print("\n❌", err_prefix)
-
-            # 如果是带有 response 的 HTTP 异常，尽量打印状态码和部分响应体
-            resp = getattr(e, "response", None)
-            status = getattr(resp, "status_code", None)
-            text = None
+        last_exception = None
+        
+        for attempt in range(self.max_retries):
             try:
-                if resp is not None and hasattr(resp, "text"):
-                    text = resp.text[:500]
-            except Exception:
+                # 使用LangChain进行对话
+                response = llm.invoke(messages)
+                return response.content
+                
+            except Exception as e:
+                last_exception = e
+                
+                # 获取HTTP状态码
+                resp = getattr(e, "response", None)
+                status = getattr(resp, "status_code", None)
+                
+                # 判断是否是可重试的错误（502/503/504/超时等）
+                is_retryable = False
+                error_str = str(e).lower()
+                if status in [502, 503, 504]:
+                    is_retryable = True
+                elif "timeout" in error_str or "time-out" in error_str:
+                    is_retryable = True
+                elif "connection" in error_str:
+                    is_retryable = True
+                
+                if is_retryable and attempt < self.max_retries - 1:
+                    wait_time = self.retry_delay * (attempt + 1)  # 递增等待时间
+                    print(f"\n⚠️  服务器错误 (HTTP {status or '超时'})，{wait_time:.0f}秒后重试 ({attempt + 1}/{self.max_retries})...")
+                    time.sleep(wait_time)
+                    continue
+                
+                # 不可重试或已达最大重试次数，打印错误信息
+                err_prefix = "LLM 调用异常: " + repr(e)[:300]
+                print("\n❌", err_prefix)
+
+                # 如果是带有 response 的 HTTP 异常，尽量打印状态码和部分响应体
                 text = None
+                try:
+                    if resp is not None and hasattr(resp, "text"):
+                        text = resp.text[:500]
+                except Exception:
+                    text = None
 
-            if status is not None:
-                print(f"⚠️  HTTP 状态码: {status}")
-            if text:
-                print(f"⚠️  响应内容片段: {text}")
+                if status is not None:
+                    print(f"⚠️  HTTP 状态码: {status}")
+                if text:
+                    print(f"⚠️  响应内容片段: {text}")
 
-            # 继续向上抛出，让上层重试/缩短上下文的逻辑生效
-            raise
+                # 继续向上抛出，让上层重试/缩短上下文的逻辑生效
+                raise
+        
+        # 如果所有重试都失败了
+        if last_exception:
+            raise last_exception
 
 
 if __name__ == "__main__":
