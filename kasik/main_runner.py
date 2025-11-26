@@ -12,6 +12,10 @@ import warnings
 os.environ["TOKENIZERS_PARALLELISM"] = "false"  # 禁用tokenizers并行警告
 os.environ["PYTHONWARNINGS"] = "ignore"  # 抑制Python警告
 
+# 设置离线模式，优先使用本地缓存的HuggingFace模型
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
 # 抑制特定的警告
 warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", message=".*pkg_resources.*")

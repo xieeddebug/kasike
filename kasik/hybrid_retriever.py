@@ -66,9 +66,10 @@ class Reranker:
                 device = "cpu"
 
         print(f"🔧 初始化Reranker: {model_path} (设备: {device})")
+        # 使用本地缓存（环境变量已在main_runner.py中设置）
         self.model = CrossEncoder(model_path, device=device)
         self.model_name = model_name
-        print(f"✅ Reranker初始化完成")
+        print(f"✅ Reranker加载完成")
 
     def rerank(
         self,
