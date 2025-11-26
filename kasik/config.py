@@ -68,9 +68,9 @@ class Config:
         )
 
         # 检索配置
-        self.BASIC_K = 5
-        self.MEDIUM_K = 10
-        self.ADVANCED_K =20
+        self.BASIC_K = 10
+        self.MEDIUM_K = 20
+        self.ADVANCED_K =40
 
         # 文本处理配置
         self.MAX_TOKEN_LEN = 600
@@ -88,7 +88,7 @@ class Config:
         self.TOKEN_ENCODING = "cl100k_base"
 
         # 重试配置
-        self.RETRY_FRAGMENT_COUNTS = [ 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+        self.RETRY_FRAGMENT_COUNTS = [40,20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
         self.MIN_FRAGMENT_TOKENS = 100
         self.PROMPT_BUFFER_TOKENS = 500
 

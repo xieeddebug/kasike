@@ -52,7 +52,9 @@ class BaseModel:
 
 
 class OpenAIChat(BaseModel):
-    def __init__(self, model: str = "deepseek", max_retries: int = 3, retry_delay: float = 5.0) -> None:
+    def __init__(
+        self, model: str = "deepseek", max_retries: int = 3, retry_delay: float = 5.0
+    ) -> None:
         self.model = model
         self.max_retries = max_retries
         self.retry_delay = retry_delay
@@ -65,7 +67,7 @@ class OpenAIChat(BaseModel):
         - 支持自动重试（针对 502/503/504 等服务器错误）
         """
         import time
-        
+
         # 选择模型名称
         model_name = (
             os.getenv("CLOUD_MODEL") or os.getenv("OPENAI_API_MODEL") or self.model
@@ -85,7 +87,7 @@ class OpenAIChat(BaseModel):
             openai_api_key=api_key,
             openai_api_base=api_base,
             callbacks=[StdOutCallbackHandler()],  # 实时打印生成内容
-            temperature=0.7,
+            temperature=0.2,  # 低温度，更精确的技术问答
             max_tokens=4096,  # 输出上限，远低于上下文 128k
             streaming=False,  # 非流式输出，更稳定
             request_timeout=120,  # 设置超时时间为120秒
@@ -103,20 +105,20 @@ class OpenAIChat(BaseModel):
             messages = [HumanMessage(content=final_content)]
 
         last_exception = None
-        
+
         for attempt in range(self.max_retries):
             try:
                 # 使用LangChain进行对话
                 response = llm.invoke(messages)
                 return response.content
-                
+
             except Exception as e:
                 last_exception = e
-                
+
                 # 获取HTTP状态码
                 resp = getattr(e, "response", None)
                 status = getattr(resp, "status_code", None)
-                
+
                 # 判断是否是可重试的错误（502/503/504/超时等）
                 is_retryable = False
                 error_str = str(e).lower()
@@ -126,13 +128,15 @@ class OpenAIChat(BaseModel):
                     is_retryable = True
                 elif "connection" in error_str:
                     is_retryable = True
-                
+
                 if is_retryable and attempt < self.max_retries - 1:
                     wait_time = self.retry_delay * (attempt + 1)  # 递增等待时间
-                    print(f"\n⚠️  服务器错误 (HTTP {status or '超时'})，{wait_time:.0f}秒后重试 ({attempt + 1}/{self.max_retries})...")
+                    print(
+                        f"\n⚠️  服务器错误 (HTTP {status or '超时'})，{wait_time:.0f}秒后重试 ({attempt + 1}/{self.max_retries})..."
+                    )
                     time.sleep(wait_time)
                     continue
-                
+
                 # 不可重试或已达最大重试次数，打印错误信息
                 err_prefix = "LLM 调用异常: " + repr(e)[:300]
                 print("\n❌", err_prefix)
@@ -152,7 +156,7 @@ class OpenAIChat(BaseModel):
 
                 # 继续向上抛出，让上层重试/缩短上下文的逻辑生效
                 raise
-        
+
         # 如果所有重试都失败了
         if last_exception:
             raise last_exception

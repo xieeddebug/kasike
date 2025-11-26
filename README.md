@@ -74,6 +74,36 @@ python scripts/convert_to_template.py result/answers_最新时间戳.json
 
 运行完成后，提交文件位于：`result/template_format.json`
 
+### ⚠️ 模型缓存说明
+
+本项目默认启用**离线模式**（`HF_HUB_OFFLINE=1`），优先使用本地缓存的 HuggingFace 模型。
+
+**如果本地没有模型缓存**，首次运行前需要先下载模型：
+
+```bash
+# 方法1：临时禁用离线模式运行一次（会自动下载模型）
+cd kasik
+HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0 python -c "
+from sentence_transformers import SentenceTransformer, CrossEncoder
+print('下载 Embedding 模型...')
+SentenceTransformer('BAAI/bge-large-zh-v1.5')
+print('下载 Reranker 模型...')
+CrossEncoder('BAAI/bge-reranker-v2-m3')
+print('✅ 模型下载完成！')
+"
+
+# 方法2：手动设置离线模式为关闭（修改 main_runner.py）
+# 将 os.environ["HF_HUB_OFFLINE"] = "1" 改为 "0"
+# 将 os.environ["TRANSFORMERS_OFFLINE"] = "1" 改为 "0"
+# 首次运行后再改回 "1"
+```
+
+**模型缓存位置**：`~/.cache/huggingface/hub/`
+
+**所需模型**：
+- `BAAI/bge-large-zh-v1.5` - Embedding模型（约1.3GB）
+- `BAAI/bge-reranker-v2-m3` - Reranker模型（约1.1GB）
+
 ---
 
 ## 📦 完整安装步骤
@@ -225,8 +255,10 @@ log/
 
 | 组件 | 技术选型 | 说明 |
 |------|---------|------|
-| **Embedding** | BAAI/bge-large-zh-v1.5 | 本地中文语义模型（1.3GB） |
-| **LLM** | DeepSeek-R1 | CoreGPU API |
+| **Embedding** | BAAI/bge-large-zh-v1.5 | 本地中文语义模型（1.3GB），支持离线加载 |
+| **Reranker** | BAAI/bge-reranker-v2-m3 | 多语言重排序模型，支持离线加载 |
+| **LLM** | DeepSeek-R1 | CoreGPU API，带自动重试机制 |
+| **混合检索** | Vector + BM25 | 语义检索+关键词检索融合 |
 | **向量检索** | Cosine Similarity | NumPy高效实现 |
 | **PDF 解析** | PyPDF2 + PaddleOCR | 支持文本层+OCR扫描版 |
 | **文本清理** | 自定义规则 | IEEE标准文档优化 |
@@ -455,10 +487,15 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 - [x] **IEEE标准优化** - 解决400错误问题
 - [x] **文本清理增强** - 移除版权符号、简化标准格式
 - [x] **模块化重构** - 清晰的代码结构
-- [x] **自动重试机制** - API调用失败自动处理
+- [x] **自动重试机制** - API调用失败自动处理（支持502/503/504错误）
 - [x] **CSV导出** - 问答对CSV格式导出
 - [x] **统计分析** - 详细的性能统计
 - [x] **格式转换工具** - 一键转换为比赛提交格式
+- [x] **混合检索** - Vector + BM25 融合检索，动态权重调节
+- [x] **Rerank重排序** - BGE-Reranker-v2-m3 多语言重排序
+- [x] **离线模型加载** - Embedding和Reranker优先使用本地缓存
+- [x] **LLM重试机制** - 网络错误自动重试，支持超时处理
+- [x] **渐进式召回** - 片段数量按40→30→20→15→10→...→1递减重试
 
 ## 🚧 TODO
 
