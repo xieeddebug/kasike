@@ -59,8 +59,8 @@ class Config:
         self.PROMPTS_DIR = os.path.join(self.BASE_DIR, "prompts")
 
         # ==================== LLM 配置 ====================
-        self.MODEL_NAME = "DeepSeek"
-        self.TEMPERATURE = 0.2  # 低温度，更精确的技术问答
+        self.MODEL_NAME = "DeepSeek-R1"
+        self.TEMPERATURE = 0.1  # 低温度，更精确的技术问答
         self.MAX_TOKENS = 4096  # 输出上限
         self.REQUEST_TIMEOUT = 120  # 请求超时时间（秒）
         self.LLM_MAX_RETRIES = 3  # LLM调用最大重试次数
@@ -78,6 +78,8 @@ class Config:
         # ==================== 混合检索配置 ====================
         self.HYBRID_ALPHA = 0.6  # 向量检索权重 (BM25权重 = 1 - alpha)
         self.ENABLE_DYNAMIC_WEIGHT = True  # 启用动态权重调整
+        self.ENABLE_CHUNK_MERGE = True  # 启用相邻块合并
+        self.ENABLE_QUERY_EXPAND = True  # 启用查询扩展
 
         # ==================== 检索数量配置 ====================
         self.BASIC_K = 40

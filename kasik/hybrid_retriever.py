@@ -447,6 +447,8 @@ class HybridRetrieverV2:
         alpha: float = 0.6,
         enable_rerank: bool = False,
         rerank_model: str = "bge-reranker-large",
+        enable_chunk_merge: bool = True,
+        enable_query_expand: bool = True,
     ):
         """
         初始化混合检索器
@@ -457,6 +459,8 @@ class HybridRetrieverV2:
             alpha: 默认向量检索权重（0-1之间，越大越倾向向量检索）
             enable_rerank: 是否启用Rerank重排序
             rerank_model: Rerank模型名称
+            enable_chunk_merge: 是否启用相邻块合并
+            enable_query_expand: 是否启用查询扩展
         """
         self.vector_db = vector_db
         self.embedding_model = embedding_model
@@ -472,6 +476,19 @@ class HybridRetrieverV2:
             else vector_db.document
         )
         self.bm25_retriever = BM25Retriever(documents)
+
+        # 初始化检索增强器
+        self.enable_chunk_merge = enable_chunk_merge
+        self.enable_query_expand = enable_query_expand
+        try:
+            from chunk_merger import ChunkMerger
+            from query_rewriter import QueryRewriter
+
+            self.chunk_merger = ChunkMerger() if enable_chunk_merge else None
+            self.query_rewriter = QueryRewriter() if enable_query_expand else None
+        except ImportError:
+            self.chunk_merger = None
+            self.query_rewriter = None
 
         # 初始化Reranker（可选）
         self.reranker = None
@@ -493,6 +510,8 @@ class HybridRetrieverV2:
         print(f"   - 文档数量: {len(documents)}")
         print(f"   - 动态权重调整: ✓")
         print(f"   - Rerank重排序: {'✓' if self.enable_rerank else '✗'}")
+        print(f"   - 相邻块合并: {'✓' if self.chunk_merger else '✗'}")
+        print(f"   - 查询扩展: {'✓' if self.query_rewriter else '✗'}")
 
     def _get_dynamic_alpha(self, query: str) -> float:
         """
@@ -548,6 +567,8 @@ class HybridRetrieverV2:
         use_keyword_boost: bool = True,
         use_rerank: bool = None,
         rerank_top_k: int = None,
+        use_query_expand: bool = None,
+        use_chunk_merge: bool = None,
     ) -> List[str]:
         """
         混合检索
@@ -558,12 +579,38 @@ class HybridRetrieverV2:
             use_keyword_boost: 是否使用关键词提升
             use_rerank: 是否使用Rerank（None表示使用默认设置）
             rerank_top_k: Rerank时考虑的候选数量（默认为k*2）
+            use_query_expand: 是否使用查询扩展（None表示使用默认设置）
+            use_chunk_merge: 是否使用块合并（None表示使用默认设置）
 
         Returns:
             检索到的文档列表
         """
+        # 查询扩展
+        should_expand = (
+            use_query_expand
+            if use_query_expand is not None
+            else (self.query_rewriter is not None)
+        )
+        if should_expand and self.query_rewriter:
+            expanded_query = self.query_rewriter.expand_query_with_synonyms(query)
+            if expanded_query != query:
+                print(f"🔄 查询扩展: {query[:50]}... -> {expanded_query[:80]}...")
+                # 使用扩展后的查询进行BM25检索，原始查询用于向量检索
+                bm25_query = expanded_query
+            else:
+                bm25_query = query
+        else:
+            bm25_query = query
+
         # 确定是否使用Rerank
         should_rerank = use_rerank if use_rerank is not None else self.enable_rerank
+
+        # 确定是否使用块合并
+        should_merge = (
+            use_chunk_merge
+            if use_chunk_merge is not None
+            else (self.chunk_merger is not None)
+        )
 
         # 如果启用Rerank，需要多召回一些候选
         if should_rerank and self.reranker:
@@ -583,12 +630,12 @@ class HybridRetrieverV2:
 
         # 2. 如果使用关键词提升，进行BM25检索
         if use_keyword_boost:
-            # 提取关键词
+            # 提取关键词（使用原始查询）
             keywords = self.keyword_extractor.extract(query, top_k=5)
             print(f"🔑 提取的关键词: {', '.join(keywords)}")
 
-            # BM25检索
-            bm25_results = self.bm25_retriever.retrieve(query, k=vector_k)
+            # BM25检索（使用扩展后的查询）
+            bm25_results = self.bm25_retriever.retrieve(bm25_query, k=vector_k)
             bm25_doc_ids = {doc_id for doc_id, _ in bm25_results}
 
             # 3. 融合结果：向量检索 + BM25检索
@@ -652,12 +699,17 @@ class HybridRetrieverV2:
                 query=query, documents=candidate_docs, top_k=k, return_scores=False
             )
             print(f"   - Rerank完成: {len(candidate_docs)} -> {len(reranked_docs)} 个")
-            return reranked_docs
+            result_docs = reranked_docs
         else:
             # 不使用Rerank，直接返回top-k
             result_docs = candidate_docs[:k]
             print(f"   - 最终返回: {len(result_docs)} 个")
-            return result_docs
+
+        # 5. 相邻块合并（如果启用）
+        if should_merge and self.chunk_merger and len(result_docs) > 1:
+            result_docs = self.chunk_merger.merge_adjacent_chunks(result_docs)
+
+        return result_docs
 
     def set_rerank(self, enable: bool, model_name: str = None):
         """

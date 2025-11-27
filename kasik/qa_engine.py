@@ -88,9 +88,11 @@ class QAEngine:
             self.hybrid_retriever = HybridRetriever(
                 vector_db=self.vector_db,
                 embedding_model=self.embedding_model,
-                alpha=self.config.HYBRID_ALPHA,
-                enable_rerank=self.config.ENABLE_RERANK,
-                rerank_model=self.config.RERANK_MODEL,
+                alpha=config.HYBRID_ALPHA,
+                enable_rerank=config.ENABLE_RERANK,
+                rerank_model=config.RERANK_MODEL,
+                enable_chunk_merge=config.ENABLE_CHUNK_MERGE,
+                enable_query_expand=config.ENABLE_QUERY_EXPAND,
             )
 
             # 获取数据库统计信息
