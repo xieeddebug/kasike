@@ -9,12 +9,11 @@ import os
 import warnings
 
 # 设置环境变量，抑制各种警告
-os.environ["TOKENIZERS_PARALLELISM"] = "false"  # 禁用tokenizers并行警告
 os.environ["PYTHONWARNINGS"] = "ignore"  # 抑制Python警告
 
-# 设置离线模式，优先使用本地缓存的HuggingFace模型
-os.environ["HF_HUB_OFFLINE"] = "1"
-os.environ["TRANSFORMERS_OFFLINE"] = "1"
+# 导入配置并设置环境变量
+from config import config
+config.setup_environment()
 
 # 抑制特定的警告
 warnings.filterwarnings("ignore", category=UserWarning)

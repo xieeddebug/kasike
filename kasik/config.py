@@ -49,14 +49,42 @@ class Config:
         self.MEDIUM_QUESTIONS = MEDIUM_QUESTIONS
         self.ADVANCED_QUESTIONS = ADVANCED_QUESTIONS
 
-        # 基础配置
+        # ==================== 路径配置 ====================
         self.BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
         self.STORAGE_PATH = os.path.join(self.BASE_DIR, "storage")
         self.DATA_PATH = os.path.join(self.BASE_DIR, "AI_database")
         self.OUTPUT_DIR = os.path.join(self.BASE_DIR, "result")
+        self.LOG_DIR = os.path.join(self.BASE_DIR, "log")
         self.UTILS_DIR = os.path.join(self.BASE_DIR, "utils")
+        self.PROMPTS_DIR = os.path.join(self.BASE_DIR, "prompts")
 
-        # Token限制配置（从环境变量读取，默认128k）
+        # ==================== LLM 配置 ====================
+        self.MODEL_NAME = "DeepSeek"
+        self.TEMPERATURE = 0.2  # 低温度，更精确的技术问答
+        self.MAX_TOKENS = 4096  # 输出上限
+        self.REQUEST_TIMEOUT = 120  # 请求超时时间（秒）
+        self.LLM_MAX_RETRIES = 3  # LLM调用最大重试次数
+        self.LLM_RETRY_DELAY = 5.0  # LLM重试间隔（秒）
+
+        # ==================== Embedding 配置 ====================
+        self.EMBEDDING_MODEL = "BAAI/bge-large-zh-v1.5"
+        self.USE_LOCAL_MODEL_CACHE = True  # 优先使用本地缓存
+
+        # ==================== Reranker 配置 ====================
+        self.ENABLE_RERANK = True
+        self.RERANK_MODEL = "bge-reranker-v2-m3"  # 多语言reranker
+        self.RERANK_MODEL_PATH = "BAAI/bge-reranker-v2-m3"
+
+        # ==================== 混合检索配置 ====================
+        self.HYBRID_ALPHA = 0.6  # 向量检索权重 (BM25权重 = 1 - alpha)
+        self.ENABLE_DYNAMIC_WEIGHT = True  # 启用动态权重调整
+
+        # ==================== 检索数量配置 ====================
+        self.BASIC_K = 40
+        self.MEDIUM_K = 40
+        self.ADVANCED_K = 40
+
+        # ==================== Token 限制配置 ====================
         self.MAX_CONTEXT_TOKENS_BASIC = int(
             os.getenv("MAX_CONTEXT_TOKENS_BASIC", "128000")
         )
@@ -66,31 +94,36 @@ class Config:
         self.MAX_CONTEXT_TOKENS_ADVANCED = int(
             os.getenv("MAX_CONTEXT_TOKENS_ADVANCED", "128000")
         )
-
-        # 检索配置
-        self.BASIC_K = 10
-        self.MEDIUM_K = 20
-        self.ADVANCED_K =40
-
-        # 文本处理配置
-        self.MAX_TOKEN_LEN = 600
-        self.COVER_CONTENT = 150
-
-        # LLM配置
-        self.MODEL_NAME = "DeepSeek"
-        self.TEMPERATURE = 0.7
-        self.MAX_TOKENS = 4096
-
-        # 向量数据库配置
-        self.EMBEDDING_MODEL = "BAAI/bge-large-zh-v1.5"
-
-        # Token计算配置
         self.TOKEN_ENCODING = "cl100k_base"
 
-        # 重试配置
-        self.RETRY_FRAGMENT_COUNTS = [40,20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+        # ==================== 文本处理配置 ====================
+        self.MAX_TOKEN_LEN = 600  # 每个文档块的最大 token 数
+        self.COVER_CONTENT = 150  # 块之间重叠长度
+
+        # ==================== 重试配置 ====================
+        self.RETRY_FRAGMENT_COUNTS = [
+            40,
+            35,
+            30,
+            25,
+            20,
+            15,
+            10,
+            9,
+            8,
+            7,
+            6,
+            5,
+            4,
+            3,
+            2,
+            1,
+        ]
         self.MIN_FRAGMENT_TOKENS = 100
         self.PROMPT_BUFFER_TOKENS = 500
+
+        # ==================== 环境变量配置 ====================
+        self.HF_OFFLINE_MODE = True  # HuggingFace 离线模式
 
         # 路径管理
         self.ensure_dirs()
@@ -134,28 +167,58 @@ class Config:
         os.makedirs(self.STORAGE_PATH, exist_ok=True)
         os.makedirs(self.OUTPUT_DIR, exist_ok=True)
         os.makedirs(self.DATA_PATH, exist_ok=True)
+        os.makedirs(self.LOG_DIR, exist_ok=True)
 
     def to_dict(self):
         """转换为字典格式"""
         return {
+            # 路径配置
             "base_dir": self.BASE_DIR,
             "storage_path": self.STORAGE_PATH,
             "data_path": self.DATA_PATH,
             "output_dir": self.OUTPUT_DIR,
-            "max_tokens_basic": self.MAX_CONTEXT_TOKENS_BASIC,
-            "max_tokens_medium": self.MAX_CONTEXT_TOKENS_MEDIUM,
-            "max_tokens_advanced": self.MAX_CONTEXT_TOKENS_ADVANCED,
-            "basic_k": self.BASIC_K,
-            "medium_k": self.MEDIUM_K,
-            "advanced_k": self.ADVANCED_K,
-            "max_token_len": self.MAX_TOKEN_LEN,
-            "cover_content": self.COVER_CONTENT,
+            "log_dir": self.LOG_DIR,
+            # LLM 配置
             "model_name": self.MODEL_NAME,
             "temperature": self.TEMPERATURE,
             "max_tokens": self.MAX_TOKENS,
+            "request_timeout": self.REQUEST_TIMEOUT,
+            "llm_max_retries": self.LLM_MAX_RETRIES,
+            "llm_retry_delay": self.LLM_RETRY_DELAY,
+            # Embedding 配置
             "embedding_model": self.EMBEDDING_MODEL,
+            "use_local_model_cache": self.USE_LOCAL_MODEL_CACHE,
+            # Reranker 配置
+            "enable_rerank": self.ENABLE_RERANK,
+            "rerank_model": self.RERANK_MODEL,
+            # 混合检索配置
+            "hybrid_alpha": self.HYBRID_ALPHA,
+            "enable_dynamic_weight": self.ENABLE_DYNAMIC_WEIGHT,
+            # 检索数量配置
+            "basic_k": self.BASIC_K,
+            "medium_k": self.MEDIUM_K,
+            "advanced_k": self.ADVANCED_K,
+            # Token 配置
+            "max_tokens_basic": self.MAX_CONTEXT_TOKENS_BASIC,
+            "max_tokens_medium": self.MAX_CONTEXT_TOKENS_MEDIUM,
+            "max_tokens_advanced": self.MAX_CONTEXT_TOKENS_ADVANCED,
             "token_encoding": self.TOKEN_ENCODING,
+            # 文本处理配置
+            "max_token_len": self.MAX_TOKEN_LEN,
+            "cover_content": self.COVER_CONTENT,
         }
+
+    def setup_environment(self):
+        """设置环境变量"""
+        if self.HF_OFFLINE_MODE:
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            os.environ["TRANSFORMERS_OFFLINE"] = "1"
+        else:
+            os.environ["HF_HUB_OFFLINE"] = "0"
+            os.environ["TRANSFORMERS_OFFLINE"] = "0"
+
+        # 抑制 tokenizers 并行警告
+        os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 
 # 全局配置实例

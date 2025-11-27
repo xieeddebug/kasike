@@ -53,11 +53,51 @@ class BaseModel:
 
 class OpenAIChat(BaseModel):
     def __init__(
-        self, model: str = "deepseek", max_retries: int = 3, retry_delay: float = 5.0
+        self,
+        model: str = None,
+        max_retries: int = None,
+        retry_delay: float = None,
+        temperature: float = None,
+        max_tokens: int = None,
+        request_timeout: int = None,
     ) -> None:
-        self.model = model
-        self.max_retries = max_retries
-        self.retry_delay = retry_delay
+        # 尝试从 config 加载默认值
+        try:
+            kasik_dir = os.path.join(
+                os.path.dirname(os.path.dirname(__file__)), "kasik"
+            )
+            if kasik_dir not in sys.path:
+                sys.path.insert(0, kasik_dir)
+            from config import config
+
+            self.model = model or config.MODEL_NAME
+            self.max_retries = (
+                max_retries if max_retries is not None else config.LLM_MAX_RETRIES
+            )
+            self.retry_delay = (
+                retry_delay if retry_delay is not None else config.LLM_RETRY_DELAY
+            )
+            self.temperature = (
+                temperature if temperature is not None else config.TEMPERATURE
+            )
+            self.max_tokens = (
+                max_tokens if max_tokens is not None else config.MAX_TOKENS
+            )
+            self.request_timeout = (
+                request_timeout
+                if request_timeout is not None
+                else config.REQUEST_TIMEOUT
+            )
+        except ImportError:
+            # 如果无法导入 config，使用默认值
+            self.model = model or "deepseek"
+            self.max_retries = max_retries if max_retries is not None else 3
+            self.retry_delay = retry_delay if retry_delay is not None else 5.0
+            self.temperature = temperature if temperature is not None else 0.2
+            self.max_tokens = max_tokens if max_tokens is not None else 4096
+            self.request_timeout = (
+                request_timeout if request_timeout is not None else 120
+            )
 
     def chat(self, prompt: str, history: List[dict], content: str) -> str:
         """
@@ -87,10 +127,10 @@ class OpenAIChat(BaseModel):
             openai_api_key=api_key,
             openai_api_base=api_base,
             callbacks=[StdOutCallbackHandler()],  # 实时打印生成内容
-            temperature=0.2,  # 低温度，更精确的技术问答
-            max_tokens=4096,  # 输出上限，远低于上下文 128k
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
             streaming=False,  # 非流式输出，更稳定
-            request_timeout=120,  # 设置超时时间为120秒
+            request_timeout=self.request_timeout,
         )
 
         # 构造最终要发送给模型的内容

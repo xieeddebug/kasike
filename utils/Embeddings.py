@@ -110,24 +110,51 @@ class LocalEmbedding(BaseEmbeddings):
     使用本地 sentence-transformers 模型的 embedding
     """
 
-    def __init__(self, model_name: str = "BAAI/bge-large-zh-v1.5") -> None:
+    def __init__(self, model_name: str = None, use_local_cache: bool = None) -> None:
         """
         初始化本地 embedding 模型
         Args:
-            model_name: 模型名称，默认使用中文模型 bge-large-zh
+            model_name: 模型名称，默认从 config 读取
+            use_local_cache: 是否优先使用本地缓存，默认从 config 读取
         """
         super().__init__(path="", is_api=False)
+
+        # 尝试从 config 加载默认值
+        try:
+            import sys
+
+            kasik_dir = os.path.join(
+                os.path.dirname(os.path.dirname(__file__)), "kasik"
+            )
+            if kasik_dir not in sys.path:
+                sys.path.insert(0, kasik_dir)
+            from config import config
+
+            model_name = model_name or config.EMBEDDING_MODEL
+            use_local_cache = (
+                use_local_cache
+                if use_local_cache is not None
+                else config.USE_LOCAL_MODEL_CACHE
+            )
+        except ImportError:
+            model_name = model_name or "BAAI/bge-large-zh-v1.5"
+            use_local_cache = use_local_cache if use_local_cache is not None else True
+
         print(f"正在加载本地 embedding 模型: {model_name}")
         from sentence_transformers import SentenceTransformer
 
-        # 优先使用本地缓存，不联网下载
-        try:
-            self.model = SentenceTransformer(model_name, local_files_only=True)
-            print(f"✅ 模型从本地缓存加载完成")
-        except Exception as e:
-            print(f"⚠️ 本地缓存不存在，尝试下载...")
+        # 根据配置决定是否优先使用本地缓存
+        if use_local_cache:
+            try:
+                self.model = SentenceTransformer(model_name, local_files_only=True)
+                print(f"✅ 模型从本地缓存加载完成")
+            except Exception as e:
+                print(f"⚠️ 本地缓存不存在，尝试下载...")
+                self.model = SentenceTransformer(model_name)
+                print(f"✅ 模型下载并加载完成")
+        else:
             self.model = SentenceTransformer(model_name)
-            print(f"✅ 模型下载并加载完成")
+            print(f"✅ 模型加载完成")
 
     def get_embedding(self, text: str, model: str = "") -> List[float]:
         """

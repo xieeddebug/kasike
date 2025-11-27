@@ -88,9 +88,9 @@ class QAEngine:
             self.hybrid_retriever = HybridRetriever(
                 vector_db=self.vector_db,
                 embedding_model=self.embedding_model,
-                alpha=0.6,  # 向量检索权重60%，BM25权重40%
-                enable_rerank=True,  # 启用Rerank重排序
-                rerank_model="bge-reranker-v2-m3",  # 使用多语言reranker
+                alpha=self.config.HYBRID_ALPHA,
+                enable_rerank=self.config.ENABLE_RERANK,
+                rerank_model=self.config.RERANK_MODEL,
             )
 
             # 获取数据库统计信息
