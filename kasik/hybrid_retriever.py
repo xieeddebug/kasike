@@ -77,6 +77,7 @@ class Reranker:
         documents: List[str],
         top_k: int = None,
         return_scores: bool = False,
+        score_threshold: float = None,
     ) -> List[str]:
         """
         对文档进行重排序
@@ -86,6 +87,7 @@ class Reranker:
             documents: 待排序的文档列表
             top_k: 返回的文档数量（默认返回全部）
             return_scores: 是否返回分数
+            score_threshold: 分数阈值，低于此值的文档将被过滤
 
         Returns:
             重排序后的文档列表（或文档和分数的元组列表）
@@ -102,6 +104,18 @@ class Reranker:
         # 按分数排序
         doc_scores = list(zip(documents, scores))
         doc_scores.sort(key=lambda x: x[1], reverse=True)
+
+        # 分数阈值过滤
+        if score_threshold is not None:
+            original_count = len(doc_scores)
+            doc_scores = [
+                (doc, score) for doc, score in doc_scores if score >= score_threshold
+            ]
+            filtered_count = original_count - len(doc_scores)
+            if filtered_count > 0:
+                print(
+                    f"   - 阈值过滤: {filtered_count} 个文档 (分数 < {score_threshold})"
+                )
 
         # 取 top-k
         if top_k is not None:
@@ -447,6 +461,7 @@ class HybridRetrieverV2:
         alpha: float = 0.6,
         enable_rerank: bool = False,
         rerank_model: str = "bge-reranker-large",
+        rerank_score_threshold: float = None,
         enable_chunk_merge: bool = True,
         enable_query_expand: bool = True,
     ):
@@ -459,12 +474,14 @@ class HybridRetrieverV2:
             alpha: 默认向量检索权重（0-1之间，越大越倾向向量检索）
             enable_rerank: 是否启用Rerank重排序
             rerank_model: Rerank模型名称
+            rerank_score_threshold: Rerank分数阈值，低于此值的文档将被过滤
             enable_chunk_merge: 是否启用相邻块合并
             enable_query_expand: 是否启用查询扩展
         """
         self.vector_db = vector_db
         self.embedding_model = embedding_model
         self.default_alpha = alpha  # 默认向量检索权重
+        self.rerank_score_threshold = rerank_score_threshold
 
         # 初始化关键词提取器
         self.keyword_extractor = KeywordExtractor()
@@ -696,7 +713,11 @@ class HybridRetrieverV2:
         if should_rerank and self.reranker and len(candidate_docs) > 0:
             print(f"🔄 正在进行Rerank重排序...")
             reranked_docs = self.reranker.rerank(
-                query=query, documents=candidate_docs, top_k=k, return_scores=False
+                query=query,
+                documents=candidate_docs,
+                top_k=k,
+                return_scores=False,
+                score_threshold=self.rerank_score_threshold,
             )
             print(f"   - Rerank完成: {len(candidate_docs)} -> {len(reranked_docs)} 个")
             result_docs = reranked_docs

@@ -91,6 +91,7 @@ class QAEngine:
                 alpha=config.HYBRID_ALPHA,
                 enable_rerank=config.ENABLE_RERANK,
                 rerank_model=config.RERANK_MODEL,
+                rerank_score_threshold=config.RERANK_SCORE_THRESHOLD,
                 enable_chunk_merge=config.ENABLE_CHUNK_MERGE,
                 enable_query_expand=config.ENABLE_QUERY_EXPAND,
             )
@@ -144,6 +145,21 @@ class QAEngine:
         print(f"🔧 正在清理文档内容...")
         cleaned_contents = [clean_text_for_llm(content) for content in contents]
 
+        # 上下文压缩（如果启用）
+        if config.ENABLE_CONTEXT_COMPRESS:
+            try:
+                from context_compressor import ContextCompressor
+
+                compressor = ContextCompressor()
+                cleaned_contents = compressor.compress_chunks(
+                    cleaned_contents,
+                    question,
+                    target_total_length=config.COMPRESS_TARGET_LENGTH,
+                    preserve_top_k=config.COMPRESS_PRESERVE_TOP_K,
+                )
+            except ImportError:
+                pass  # 压缩模块不可用时跳过
+
         # 📝 记录RAG检索日志
         self.rag_logger.log_retrieval(
             question=question,
@@ -190,7 +206,21 @@ class QAEngine:
             generation_time=generation_time,
         )
 
-        return {
+        # 置信度评估（如果启用）
+        confidence_result = None
+        if config.ENABLE_CONFIDENCE_SCORE:
+            try:
+                from confidence_scorer import ConfidenceScorer
+
+                scorer = ConfidenceScorer()
+                confidence_result = scorer.score(question, answer, cleaned_contents)
+                print(
+                    f"📊 置信度: {confidence_result['confidence_level']} ({confidence_result['confidence_score']:.0%})"
+                )
+            except ImportError:
+                pass
+
+        result = {
             "question": question,
             "retrieved_contexts": cleaned_contents,
             "answer": answer,
@@ -199,6 +229,11 @@ class QAEngine:
             "token_count": token_count,
             "char_count": char_count,
         }
+
+        if confidence_result:
+            result["confidence"] = confidence_result
+
+        return result
 
     def _truncate_context(self, cleaned_contents, max_context_tokens):
         """截断上下文内容"""

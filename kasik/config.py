@@ -74,12 +74,22 @@ class Config:
         self.ENABLE_RERANK = True
         self.RERANK_MODEL = "bge-reranker-v2-m3"  # 多语言reranker
         self.RERANK_MODEL_PATH = "BAAI/bge-reranker-v2-m3"
+        self.RERANK_SCORE_THRESHOLD = None  # 不过滤，保留所有文档
 
         # ==================== 混合检索配置 ====================
         self.HYBRID_ALPHA = 0.6  # 向量检索权重 (BM25权重 = 1 - alpha)
         self.ENABLE_DYNAMIC_WEIGHT = True  # 启用动态权重调整
         self.ENABLE_CHUNK_MERGE = True  # 启用相邻块合并
         self.ENABLE_QUERY_EXPAND = True  # 启用查询扩展
+
+        # ==================== 上下文压缩配置 ====================
+        self.ENABLE_CONTEXT_COMPRESS = False  # 暂时停用上下文压缩
+        self.COMPRESS_TARGET_LENGTH = 15000  # 压缩目标字符数
+        self.COMPRESS_PRESERVE_TOP_K = 5  # 保持完整的前k个块
+
+        # ==================== 置信度评估配置 ====================
+        self.ENABLE_CONFIDENCE_SCORE = False  # 暂时关闭置信度评估
+        self.CONFIDENCE_USE_LLM = False  # 是否使用LLM评估（更准确但更慢）
 
         # ==================== 检索数量配置 ====================
         self.BASIC_K = 40
