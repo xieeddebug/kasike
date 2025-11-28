@@ -99,12 +99,21 @@ class OpenAIChat(BaseModel):
                 request_timeout if request_timeout is not None else 120
             )
 
-    def chat(self, prompt: str, history: List[dict], content: str) -> str:
+    def chat(
+        self, prompt: str, history: List[dict], content: str, use_template: bool = True
+    ) -> str:
         """
         统一封装的聊天调用（带重试机制）：
         - 模型名优先级：CLOUD_MODEL > OPENAI_API_MODEL > self.model
         - Key / Base URL 优先级：CLOUD_* > OPENAI_*
         - 支持自动重试（针对 502/503/504 等服务器错误）
+
+        Args:
+            prompt: 提示词或完整消息
+            history: 历史对话
+            content: 上下文内容
+            use_template: 是否使用内部模板包装（默认True）。
+                          设为False时直接使用prompt作为消息内容。
         """
         import time
 
@@ -134,7 +143,12 @@ class OpenAIChat(BaseModel):
         )
 
         # 构造最终要发送给模型的内容
-        final_content = RAG_PROMPT_TEMPLATE.format(question=prompt, context=content)
+        if use_template:
+            # 使用内部模板包装
+            final_content = RAG_PROMPT_TEMPLATE.format(question=prompt, context=content)
+        else:
+            # 直接使用传入的prompt（已经是完整消息）
+            final_content = prompt
 
         # 如果上层传了 history，就保留兼容；否则只发单轮消息，避免不必要的复杂度
         if history:

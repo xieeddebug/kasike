@@ -25,6 +25,7 @@ from text_cleaner import clean_text_for_llm
 from database_manager import db_manager
 from rag_logger import get_rag_logger
 from hybrid_retriever import HybridRetriever
+from table_aware_processor import TableAwareProcessor
 
 # 导入prompt加载器
 import sys
@@ -52,6 +53,9 @@ class QAEngine:
         # 初始化RAG日志记录器
         log_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "log")
         self.rag_logger = get_rag_logger(log_dir=log_dir)
+
+        # 初始化表格感知处理器
+        self.table_processor = TableAwareProcessor()
 
         # 加载RAG提示模板（从外部文件）
         try:
@@ -172,6 +176,18 @@ class QAEngine:
             },
         )
         print(f"📝 已记录RAG检索日志 (top-{k})")
+
+        # 🔍 表格感知处理：对于数值类查询，提取表格数据
+        table_data_summary = None
+        if self.table_processor.is_numeric_query(question):
+            print(f"🔍 检测到数值类查询，启用表格感知处理...")
+            cleaned_contents, table_data_summary = (
+                self.table_processor.enhance_context_for_query(
+                    cleaned_contents, question
+                )
+            )
+            if table_data_summary:
+                print(f"   ✅ 已提取表格数据摘要")
 
         # 合并检索结果
         combined_content = "\n\n---分隔符---\n\n".join(
@@ -306,19 +322,19 @@ class QAEngine:
         print(f"   - 合并字符数：{len(combined_content):,}")
         print(f"   - 估算Token数：{len(self.enc.encode(combined_content)):,}")
 
-        # 构建完整的prompt
-        prompt = self.RAG_PROMPT_TEMPLATE.format(question=question)
+        # 构建完整的prompt（包含上下文）
+        full_prompt = self.RAG_PROMPT_TEMPLATE.format(
+            question=question, context=combined_content
+        )
 
-        # 计算实际传给模型的总token数（prompt + context）
-        # 注意：这里只是估算，实际API调用时可能还有系统消息等额外开销
-        full_message = f"{prompt}\n\n参考文档内容：\n{combined_content}"
-        total_tokens = len(self.enc.encode(full_message))
+        # 计算实际传给模型的总token数
+        total_tokens = len(self.enc.encode(full_prompt))
         print(f"📊 实际传给模型的总token数（估算）: {total_tokens:,}")
 
         try:
-            # 调用LLM生成答案
+            # 调用LLM生成答案（直接传递完整prompt，跳过LLM内部模板包装）
             print("\n🤖 正在生成答案...")
-            answer = self.llm_client.chat(prompt, [], combined_content)
+            answer = self.llm_client.chat(full_prompt, [], "", use_template=False)
 
             if not answer or not answer.strip():
                 return "生成答案时返回空内容"
@@ -333,9 +349,9 @@ class QAEngine:
             print("⚠️  尝试使用更短的上下文重新生成...")
 
             # 如果失败，尝试减少检索内容
-            return self._retry_with_shorter_context(question, contexts, prompt)
+            return self._retry_with_shorter_context(question, contexts)
 
-    def _retry_with_shorter_context(self, question, contexts, prompt):
+    def _retry_with_shorter_context(self, question, contexts):
         """使用更短的上下文重试"""
         retry_fragment_counts = config.RETRY_FRAGMENT_COUNTS
         max_context_tokens = config.get_retrieval_config("基础")["max_tokens"]
@@ -350,9 +366,11 @@ class QAEngine:
                     ]
                 )
 
-                # 检查token数
-                total_text = prompt.format(question=prompt, context=short_combined)
-                total_tokens = len(self.enc.encode(total_text))
+                # 构建完整prompt并检查token数
+                retry_prompt = self.RAG_PROMPT_TEMPLATE.format(
+                    question=question, context=short_combined
+                )
+                total_tokens = len(self.enc.encode(retry_prompt))
 
                 if total_tokens > max_context_tokens:
                     continue
@@ -362,7 +380,9 @@ class QAEngine:
                 print(f"   - 总token数（含prompt）：{total_tokens:,}")
 
                 try:
-                    answer = self.llm_client.chat(prompt, [], short_combined)
+                    answer = self.llm_client.chat(
+                        retry_prompt, [], "", use_template=False
+                    )
                     if answer and answer.strip():
                         print("✅ 使用缩减上下文成功生成答案")
                         print(f"\n💡 答案：\n{answer}")

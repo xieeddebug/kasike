@@ -42,8 +42,15 @@ class VectorDatabaseManager:
         print("📂 加载已有向量数据库...")
 
         # 检查是否存在现有数据库
-        document_file = os.path.join(self.storage_path, "document.json")
-        vectors_file = os.path.join(self.storage_path, "vectors.json")
+        # 使用新的向量库备份文件
+        #  document_file = os.path.join(self.storage_path, "document.json")
+        # vectors_file = os.path.join(self.storage_path, "vectors.json")
+        document_file = os.path.join(
+            self.storage_path, "document_backup_20251127_175749.json"
+        )
+        vectors_file = os.path.join(
+            self.storage_path, "vectors_backup_20251127_175749.json"
+        )
 
         if (
             os.path.exists(document_file)

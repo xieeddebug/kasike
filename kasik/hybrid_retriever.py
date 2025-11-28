@@ -540,6 +540,25 @@ class HybridRetrieverV2:
         Returns:
             动态调整后的alpha值
         """
+        # 【新增】公司名称 + 数值类查询 → 极高BM25权重
+        # 这类查询需要精确匹配公司名称
+        company_suffixes = ["股份有限公司", "有限公司", "公司", "集团"]
+        numeric_keywords = ["金额", "数量", "里程", "占比", "百分比", "多少"]
+
+        has_company = any(suffix in query for suffix in company_suffixes)
+        has_numeric = any(kw in query for kw in numeric_keywords)
+        has_year = bool(re.search(r"\d{4}年", query))
+
+        # 年份 + 公司名 + 数值查询：最高BM25权重
+        if has_year and has_company and has_numeric:
+            print(f"   📊 检测到精确数值查询（年份+公司+数值），使用高BM25权重")
+            return 0.25  # 75% BM25权重，精确匹配最重要
+
+        # 年份 + 公司名：较高BM25权重
+        if has_year and has_company:
+            print(f"   📊 检测到公司数据查询（年份+公司），使用较高BM25权重")
+            return 0.35  # 65% BM25权重
+
         # 包含具体数字、标准号、年份 → 提高BM25权重
         specific_patterns = [
             r"\d{4}年",  # 年份

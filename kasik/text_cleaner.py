@@ -4,10 +4,133 @@
 @File    :   text_cleaner.py
 @Time    :   2025/11/18
 @Desc    :   文本清理功能模块，防止特殊字符导致API错误
+             V2增强：增加表格结构识别和重建功能
 """
 
 import re
 import unicodedata
+
+
+def clean_table_structure(text):
+    """
+    尝试识别并重建PDF提取后损坏的表格结构
+
+    Args:
+        text (str): 原始文本
+
+    Returns:
+        str: 重建后的文本
+    """
+    if not text:
+        return ""
+
+    lines = text.split("\n")
+    cleaned_lines = []
+
+    # 用于识别表格行的模式
+    # 表格行通常包含：序号 + 公司名称 + 多个数字
+    table_row_pattern = re.compile(
+        r"^(\d{1,2})\s+"  # 序号
+        r"(.+?公司|.+?有限公司|.+?股份)"  # 公司名称
+        r"(.*)$"  # 剩余内容（数字等）
+    )
+
+    # 识别表头行的关键词
+    header_keywords = [
+        "序号",
+        "企业名称",
+        "中标",
+        "金额",
+        "数量",
+        "里程",
+        "占比",
+        "百分比",
+        "市场",
+    ]
+
+    current_table_context = None
+
+    for i, line in enumerate(lines):
+        line = line.strip()
+        if not line:
+            cleaned_lines.append("")
+            continue
+
+        # 检测是否是表头行
+        if any(kw in line for kw in header_keywords):
+            current_table_context = line
+            cleaned_lines.append(f"【表头】{line}")
+            continue
+
+        # 尝试匹配表格数据行
+        match = table_row_pattern.match(line)
+        if match:
+            seq_num = match.group(1)
+            company = match.group(2).strip()
+            rest = match.group(3).strip()
+
+            # 提取数字（可能是金额、数量、百分比等）
+            numbers = re.findall(r"\d+\.?\d*", rest)
+
+            if numbers:
+                # 重新格式化为清晰的表格行
+                formatted_line = (
+                    f"【第{seq_num}行】{company} | 数值: {' | '.join(numbers)}"
+                )
+                cleaned_lines.append(formatted_line)
+                continue
+
+        # 检查是否是纯数字行（可能是表格数据的一部分）
+        if re.match(r"^[\d\s.%]+$", line):
+            # 这可能是表格数据行的数字部分
+            numbers = re.findall(r"\d+\.?\d*", line)
+            if numbers and len(cleaned_lines) > 0:
+                # 尝试合并到前一行
+                prev_line = cleaned_lines[-1]
+                if "有限公司" in prev_line or "股份" in prev_line:
+                    cleaned_lines[-1] = f"{prev_line} | 数值: {' | '.join(numbers)}"
+                    continue
+
+        cleaned_lines.append(line)
+
+    return "\n".join(cleaned_lines)
+
+
+def extract_company_data(text, company_name):
+    """
+    从文本中提取指定公司的相关数据
+
+    Args:
+        text (str): 文本内容
+        company_name (str): 公司名称（可以是部分匹配）
+
+    Returns:
+        list: 找到的相关数据行
+    """
+    if not text or not company_name:
+        return []
+
+    results = []
+    lines = text.split("\n")
+
+    # 简化公司名称用于匹配
+    company_keywords = company_name.replace("股份有限公司", "").replace("有限公司", "")
+
+    for i, line in enumerate(lines):
+        if company_keywords in line or company_name in line:
+            # 收集当前行及上下文
+            context_start = max(0, i - 2)
+            context_end = min(len(lines), i + 3)
+            context = "\n".join(lines[context_start:context_end])
+
+            # 提取该行及相邻行的所有数字
+            numbers = re.findall(r"\d+\.?\d*", context)
+
+            results.append(
+                {"line": line, "context": context, "numbers": numbers, "line_index": i}
+            )
+
+    return results
 
 
 def clean_text_for_llm(text):
@@ -130,7 +253,16 @@ def clean_text_for_llm(text):
     cleaned_text = "\n".join(wrapped_lines)
 
     # 8. 移除前后空白
-    return cleaned_text.strip()
+    cleaned_text = cleaned_text.strip()
+
+    # 9. 尝试重建表格结构（针对统计类文档）
+    # 只对可能包含表格的内容进行处理
+    if any(
+        kw in cleaned_text for kw in ["中标", "企业", "公司", "金额", "数量", "市场"]
+    ):
+        cleaned_text = clean_table_structure(cleaned_text)
+
+    return cleaned_text
 
 
 def clean_documents_for_embedding(documents):
