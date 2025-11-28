@@ -122,6 +122,24 @@ class QueryRewriter:
             if any(kw in query for kw in ["启动", "开始", "发生", "行驶"]):
                 expanded_terms.extend(["inicia", "start", "comenzó", "marcha"])
 
+        # 排名/统计类问题扩展
+        ranking_keywords = ["排第", "排名", "第几", "多少位"]
+        if any(kw in query for kw in ranking_keywords):
+            # 添加统计相关关键词
+            expanded_terms.extend(["公里", "里程", "运营", "线路"])
+            # 如果涉及江苏省，添加江苏省城市
+            if "江苏" in query:
+                expanded_terms.extend(["南京", "苏州", "无锡", "常州", "徐州", "南通"])
+
+        # SUBSET-026 / ERTMS 技术文档扩展
+        if "SUBSET" in query or "Packet" in query or "数据包" in query:
+            expanded_terms.extend(["Packet", "Variable", "Content", "Length"])
+            # 如果涉及牵引系统
+            if "牵引" in query:
+                expanded_terms.extend(
+                    ["traction", "M_VOLTAGE", "NID_CTRACTION", "Validated train data"]
+                )
+
         if expanded_terms:
             return query + " " + " ".join(expanded_terms)
         return query

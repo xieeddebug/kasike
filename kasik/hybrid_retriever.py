@@ -181,6 +181,16 @@ class KeywordExtractor:
             # 时间相关
             "年底": "end of year",
             "百分比": "percent percentage",
+            # 地区/省份（用于排名统计类问题）
+            "江苏省": "南京 苏州 无锡 常州 徐州 南通",
+            "广东省": "广州 深圳 佛山 东莞",
+            "浙江省": "杭州 宁波 温州 绍兴",
+            # SUBSET-026 / ERTMS 技术术语
+            "牵引系统": "traction system M_VOLTAGE NID_CTRACTION",
+            "牵引": "traction M_VOLTAGE",
+            "数据包": "Packet packet",
+            "变量": "Variable variable",
+            "列车数据": "train data Validated",
         }
 
         # 停用词列表
@@ -344,6 +354,17 @@ class KeywordExtractor:
             "可靠性",
             "可用性",
             "可维护性",
+            # SUBSET-026 相关变量名
+            "Packet",
+            "packet",
+            "M_VOLTAGE",
+            "NID_CTRACTION",
+            "Validated",
+            "train",
+            "data",
+            "N_ITER",
+            "NC_TRAIN",
+            "traction",
             # 具体线路/事故
             "郑州",
             "昌平线",
@@ -690,6 +711,12 @@ class HybridRetrieverV2:
         time_keywords = ["何时", "时间", "日期", "时刻", "几点", "什么时候"]
         if any(kw in query for kw in time_keywords):
             print(f"   📅 检测到时间类查询，使用高BM25权重")
+            return 0.35  # 65% BM25权重
+
+        # 【新增】排名/统计类问题 → 提高BM25权重
+        ranking_keywords = ["排第", "排名", "第几", "多少位", "哪些城市", "几个城市"]
+        if any(kw in query for kw in ranking_keywords):
+            print(f"   📊 检测到排名统计类查询，使用高BM25权重")
             return 0.35  # 65% BM25权重
 
         return self.default_alpha  # 默认权重
