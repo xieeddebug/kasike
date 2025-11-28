@@ -128,9 +128,61 @@ class Reranker:
 
 
 class KeywordExtractor:
-    """关键词提取器"""
+    """关键词提取器 - 支持跨语言扩展"""
 
     def __init__(self):
+        # 【新增】中英文术语翻译字典 - 用于跨语言检索
+        self.cn_en_translation = {
+            # 机构名称
+            "国际能源署": "International Energy Agency IEA",
+            "能源署": "Energy Agency IEA",
+            "欧洲铁路局": "European Union Agency for Railways ERA",
+            "欧盟铁路局": "European Union Agency for Railways ERA",
+            "国际铁路联盟": "International Union of Railways UIC",
+            "铁路联盟": "Union of Railways UIC",
+            # 协议/政策
+            "巴黎协定": "Paris Agreement",
+            "巴黎协议": "Paris Agreement",
+            # 核心概念
+            "市场份额": "market share",
+            "模态转移": "modal shift",
+            "碳排放": "carbon emissions",
+            "可持续": "sustainable sustainability",
+            "脱碳": "decarbonisation decarbonization",
+            "气候": "climate",
+            "增长": "grow growth increase",
+            "目标": "target objective goal",
+            "十年": "decade",
+            # 铁路术语
+            "铁路": "railway rail railroad",
+            "高铁": "high-speed rail HSR",
+            "城轨": "urban rail transit metro",
+            "地铁": "metro subway",
+            "轻轨": "light rail",
+            "货运": "freight cargo",
+            "客运": "passenger",
+            "运营": "operation operations",
+            "基础设施": "infrastructure",
+            "互操作性": "interoperability",
+            "信号系统": "signalling system signal",
+            "列控系统": "train control system",
+            "自动驾驶": "autonomous automated driving",
+            "全自动运行": "full automatic operation FAO",
+            # 技术标准
+            "知识图谱": "knowledge graph",
+            "注册系统": "registers registration system",
+            "迁移": "migration migrate",
+            "数字化": "digitalisation digitalization digital",
+            # 组织/文件
+            "工作计划": "Work Programme program",
+            "规划文件": "programming document plan",
+            "单一规划": "Single Programming Document SPD",
+            "年度报告": "annual report",
+            # 时间相关
+            "年底": "end of year",
+            "百分比": "percent percentage",
+        }
+
         # 停用词列表
         self.stopwords = set(
             [
@@ -347,6 +399,46 @@ class KeywordExtractor:
         # 返回top-k关键词
         keywords = [word for word, _ in word_freq.most_common(top_k)]
         return keywords
+
+    def expand_with_translation(self, query: str) -> str:
+        """
+        【新增】将查询中的中文术语扩展为英文翻译
+
+        Args:
+            query: 原始查询文本
+
+        Returns:
+            扩展后的查询文本（原文 + 英文翻译）
+        """
+        translations = []
+
+        # 遍历翻译字典，查找匹配的术语
+        for cn_term, en_terms in self.cn_en_translation.items():
+            if cn_term in query:
+                translations.append(en_terms)
+
+        if translations:
+            # 将英文翻译添加到查询后面
+            expanded_query = query + " " + " ".join(translations)
+            return expanded_query
+
+        return query
+
+    def get_translations(self, text: str) -> List[str]:
+        """
+        【新增】获取文本中匹配的术语翻译列表
+
+        Args:
+            text: 输入文本
+
+        Returns:
+            匹配到的英文翻译列表
+        """
+        translations = []
+        for cn_term, en_terms in self.cn_en_translation.items():
+            if cn_term in text:
+                translations.extend(en_terms.split())
+        return list(set(translations))  # 去重
 
 
 class BM25Retriever:
@@ -594,6 +686,12 @@ class HybridRetrieverV2:
         if any(kw in query for kw in ["事故", "原因", "教训", "分析"]):
             return 0.5
 
+        # 【新增】时间/日期类问题 → 提高BM25权重（精确匹配时间表达更重要）
+        time_keywords = ["何时", "时间", "日期", "时刻", "几点", "什么时候"]
+        if any(kw in query for kw in time_keywords):
+            print(f"   📅 检测到时间类查询，使用高BM25权重")
+            return 0.35  # 65% BM25权重
+
         return self.default_alpha  # 默认权重
 
     def retrieve(
@@ -669,6 +767,15 @@ class HybridRetrieverV2:
             # 提取关键词（使用原始查询）
             keywords = self.keyword_extractor.extract(query, top_k=5)
             print(f"🔑 提取的关键词: {', '.join(keywords)}")
+
+            # 【新增】跨语言扩展：将中文术语翻译为英文
+            translations = self.keyword_extractor.get_translations(query)
+            if translations:
+                print(
+                    f"🌐 跨语言扩展: {', '.join(translations[:8])}{'...' if len(translations) > 8 else ''}"
+                )
+                # 将英文翻译添加到BM25查询中
+                bm25_query = bm25_query + " " + " ".join(translations)
 
             # BM25检索（使用扩展后的查询）
             bm25_results = self.bm25_retriever.retrieve(bm25_query, k=vector_k)

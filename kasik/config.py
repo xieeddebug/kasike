@@ -92,7 +92,7 @@ class Config:
         self.CONFIDENCE_USE_LLM = False  # 是否使用LLM评估（更准确但更慢）
 
         # ==================== 检索数量配置 ====================
-        self.BASIC_K = 40
+        self.BASIC_K = 60  # 增加基础题检索数量，提高召回率
         self.MEDIUM_K = 40
         self.ADVANCED_K = 40
 

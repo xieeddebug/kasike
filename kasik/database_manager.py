@@ -46,10 +46,10 @@ class VectorDatabaseManager:
         #  document_file = os.path.join(self.storage_path, "document.json")
         # vectors_file = os.path.join(self.storage_path, "vectors.json")
         document_file = os.path.join(
-            self.storage_path, "document_backup_20251127_175749.json"
+            self.storage_path, "document_backup_20251128_141405.json"
         )
         vectors_file = os.path.join(
-            self.storage_path, "vectors_backup_20251127_175749.json"
+            self.storage_path, "vectors_backup_20251128_141405.json"
         )
 
         if (

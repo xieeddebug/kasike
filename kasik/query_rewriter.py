@@ -113,6 +113,15 @@ class QueryRewriter:
                 # 添加一些同义词
                 expanded_terms.extend(synonyms[:2])
 
+        # 时间/日期类问题扩展
+        time_keywords = ["何时", "时间", "日期", "时刻", "几点", "什么时候"]
+        if any(kw in query for kw in time_keywords):
+            # 添加时间相关的西班牙语/英语关键词（针对多语言文档）
+            expanded_terms.extend(["time", "hora", "momento", "las", "a las"])
+            # 如果问题涉及"启动"、"开始"等，添加相关词
+            if any(kw in query for kw in ["启动", "开始", "发生", "行驶"]):
+                expanded_terms.extend(["inicia", "start", "comenzó", "marcha"])
+
         if expanded_terms:
             return query + " " + " ".join(expanded_terms)
         return query
