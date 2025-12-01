@@ -2,15 +2,34 @@
 
 ## 📋 项目简介
 
-这是一个基于 RAG（检索增强生成）技术的自动问答系统，用于回答铁路/轨道交通领域的专业问题。
+这是一个基于 RAG（检索增强生成）技术的自动问答系统，用于回答铁路/轨道交通领域的专业问题。系统采用混合检索策略（向量检索 + BM25关键词检索 + Rerank重排序），支持多语言文档检索和智能查询扩展。
 
 ### 核心功能
-- 📚 处理 100+ 份 PDF 技术文档（支持OCR识别扫描版PDF）
-- 🔍 智能文档检索（基于语义向量，支持详细日志记录）
+- 📚 处理 100+ 份 PDF 技术文档（支持Tesseract OCR + pymupdf识别扫描版PDF）
+- 🔍 **混合检索系统**：向量检索 + BM25关键词检索 + Rerank重排序
+- 🌐 **跨语言检索**：中文查询自动扩展英文术语，支持多语言文档
+- 🎯 **动态权重调整**：根据问题类型自动调整检索策略
 - 🤖 AI 自动问答（支持多轮推理）
 - 📊 支持基础题、中级题、高级题三个难度
 - 📝 完整的RAG检索日志系统
 - 🎯 模块化Prompt管理
+
+### ⏱️ 启动时长
+
+**首次运行**（需要构建向量数据库）：
+- 下载模型：10-20 分钟（BGE embedding + Reranker，约 2.4GB）
+- 处理文档：40-60 分钟（100+ PDF，包含 OCR 识别）
+- 生成向量：20-40 分钟（22,953 个文档块）
+- **总计：约 1-2 小时**
+
+**后续运行**（向量数据库已存在）：
+- 加载向量数据库：< 5 秒
+- 加载模型：10-20 秒
+- **总计：约 15-30 秒**
+
+**答题速度**：
+- 单题处理：1.5-3 分钟/题（取决于 LLM API 响应速度和检索复杂度）
+- 15 道题总计：约 25-45 分钟
 
 ---
 
@@ -22,6 +41,12 @@
 │   ├── main_runner.py          # 主运行入口
 │   ├── qa_engine.py            # 问答引擎（核心逻辑）
 │   ├── database_manager.py     # 向量数据库管理
+│   ├── hybrid_retriever.py     # 混合检索器（V2优化版）
+│   ├── query_rewriter.py       # 查询扩展/改写器
+│   ├── chunk_merger.py         # 相邻块合并
+│   ├── table_aware_processor.py # 表格感知处理
+│   ├── context_compressor.py   # 上下文压缩（可选）
+│   ├── confidence_scorer.py    # 置信度评估（可选）
 │   ├── result_manager.py       # 结果管理与导出
 │   ├── rag_logger.py          # RAG检索日志记录
 │   ├── text_cleaner.py        # 文本清理（支持IEEE标准）
@@ -33,8 +58,11 @@
 │   └── utils.py               # 工具函数（支持OCR）
 ├── prompts/                    # Prompt模板管理
 │   ├── prompt_loader.py       # Prompt加载器
-│   ├── expert_rag_prompt.txt  # 专家RAG提示
-│   └── basic_rag_prompt.txt   # 基础RAG提示
+│   └── expert_rag_prompt.txt  # 专家RAG提示
+├── scripts/                    # 工具脚本
+│   └── convert_to_template.py # 格式转换工具
+├── version/                    # 历史版本代码（当前未使用）
+├── tmp/                        # 临时文件（测试脚本使用）
 ├── log/                        # RAG检索日志
 ├── result/                     # 答题结果
 ├── storage/                    # 向量数据库
@@ -43,11 +71,9 @@
 
 ---
 
-## 🚀 一键复现方案
+## 🚀 快速开始
 
-### 快速复现（推荐）
-
-如果你只想快速复现答题结果，按以下步骤操作：
+### 一键复现（推荐）
 
 ```bash
 # 1. 进入项目目录
@@ -74,35 +100,60 @@ python scripts/convert_to_template.py result/answers_最新时间戳.json
 
 运行完成后，提交文件位于：`result/template_format.json`
 
-### ⚠️ 模型缓存说明
+### 📸 运行结果示例
 
-本项目默认启用**离线模式**（`HF_HUB_OFFLINE=1`），优先使用本地缓存的 HuggingFace 模型。
+![运行结果](运行结果截图.png)
 
-**如果本地没有模型缓存**，首次运行前需要先下载模型：
+系统运行完成后会自动：
+- ✅ 保存完整答案到 JSON 文件
+- ✅ 导出问答对到 CSV 格式
+- ✅ 生成详细的 RAG 检索日志
+- ✅ 生成统计摘要
 
-```bash
-# 方法1：临时禁用离线模式运行一次（会自动下载模型）
-cd kasik
-HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0 python -c "
-from sentence_transformers import SentenceTransformer, CrossEncoder
-print('下载 Embedding 模型...')
-SentenceTransformer('BAAI/bge-large-zh-v1.5')
-print('下载 Reranker 模型...')
-CrossEncoder('BAAI/bge-reranker-v2-m3')
-print('✅ 模型下载完成！')
-"
+**注意**：终端末尾可能出现的 `KeyError: '/loky-xxx'` 是 Python 多进程库（loky）的清理警告，不影响主要功能，可以忽略。
 
-# 方法2：手动设置离线模式为关闭（修改 main_runner.py）
-# 将 os.environ["HF_HUB_OFFLINE"] = "1" 改为 "0"
-# 将 os.environ["TRANSFORMERS_OFFLINE"] = "1" 改为 "0"
-# 首次运行后再改回 "1"
-```
+---
 
-**模型缓存位置**：`~/.cache/huggingface/hub/`
+## 🔧 核心特性
 
-**所需模型**：
-- `BAAI/bge-large-zh-v1.5` - Embedding模型（约1.3GB）
-- `BAAI/bge-reranker-v2-m3` - Reranker模型（约1.1GB）
+### 1. 混合检索系统（V2优化版）
+
+**技术栈**：
+- **向量检索**：BAAI/bge-large-zh-v1.5（中文语义模型）
+- **BM25检索**：基于jieba分词的关键词匹配
+- **Rerank重排序**：BAAI/bge-reranker-v2-m3（多语言重排序）
+
+**动态权重调整**：
+- 时间/日期类问题：65% BM25权重（精确匹配更重要）
+- 排名/统计类问题：65% BM25权重（需要精确数值）
+- 标准号/版本号查询：60% BM25权重
+- 概念性问题：70% 向量权重（语义理解更重要）
+- 默认：60% 向量 + 40% BM25
+
+### 2. 跨语言检索扩展
+
+**自动术语翻译**：
+- 中文术语自动扩展为英文翻译
+- 例如："牵引系统" → `traction system M_VOLTAGE NID_CTRACTION`
+- 支持机构名称、技术术语、地区名称等
+
+**查询扩展策略**：
+- 时间类问题：添加西班牙语/英语时间关键词
+- 排名类问题：自动添加相关城市/地区名称
+- SUBSET-026技术文档：添加变量名和英文术语
+
+### 3. 智能查询优化
+
+**关键词提取**：
+- 技术术语自动加权（如 IEEE、CBTC、ERTMS）
+- 标准号、版本号、变量名高优先级匹配
+
+**相邻块合并**：
+- 自动合并相邻的文档块，保持上下文完整性
+
+**表格感知处理**：
+- 自动识别数值类查询
+- 提取表格数据并结构化处理
 
 ---
 
@@ -123,9 +174,9 @@ source kasik/venv/bin/activate  # Windows: kasik\venv\Scripts\activate
 pip install -r requirements.txt
 
 # 可选：安装OCR支持（用于处理扫描版PDF）
-pip install paddleocr pdf2image
-brew install poppler  # macOS
-# Ubuntu/Debian: sudo apt-get install poppler-utils
+pip install pytesseract pdf2image
+brew install poppler tesseract tesseract-lang  # macOS
+# Ubuntu/Debian: sudo apt-get install poppler-utils tesseract-ocr tesseract-ocr-chi-sim
 ```
 
 ### 2. 配置 API
@@ -137,16 +188,34 @@ brew install poppler  # macOS
 CLOUD_MODEL=DeepSeek-R1
 CLOUD_API_KEY=你的API_KEY
 CLOUD_BASE_URL=https://ai.api.coregpu.cn/v1
-
-# 或使用OpenAI格式
-# OPENAI_API_MODEL=DeepSeek-R1
-# OPENAI_API_KEY=你的API_KEY
-# OPENAI_BASE_URL=https://ai.api.coregpu.cn/v1
 ```
 
-**注意**：本项目使用本地 Embedding 模型（`BAAI/bge-large-zh-v1.5`），首次运行会自动下载（约1.3GB）。
+### 3. 模型缓存说明
 
-### 3. 准备数据
+本项目默认启用**离线模式**（`HF_HUB_OFFLINE=1`），优先使用本地缓存的 HuggingFace 模型。
+
+**如果本地没有模型缓存**，首次运行前需要先下载模型：
+
+```bash
+# 临时禁用离线模式运行一次（会自动下载模型）
+cd kasik
+HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0 python -c "
+from sentence_transformers import SentenceTransformer, CrossEncoder
+print('下载 Embedding 模型...')
+SentenceTransformer('BAAI/bge-large-zh-v1.5')
+print('下载 Reranker 模型...')
+CrossEncoder('BAAI/bge-reranker-v2-m3')
+print('✅ 模型下载完成！')
+"
+```
+
+**模型缓存位置**：`~/.cache/huggingface/hub/`
+
+**所需模型**：
+- `BAAI/bge-large-zh-v1.5` - Embedding模型（约1.3GB）
+- `BAAI/bge-reranker-v2-m3` - Reranker模型（约1.1GB）
+
+### 4. 准备数据
 
 确保 `AI_database/` 目录包含所有 PDF 文档：
 
@@ -159,10 +228,10 @@ ls AI_database/
 # 应包含：事故报告/、技术报告/、标准规范/、行业报告/
 ```
 
-### 4. 运行答题系统
+### 5. 运行答题系统
 
 ```bash
-# 激活虚拟环境（每次新开终端都需要）
+# 激活虚拟环境
 source kasik/venv/bin/activate
 
 # 进入运行目录
@@ -170,42 +239,55 @@ cd kasik
 
 # 运行主程序
 python main_runner.py
-
-# 其他命令
-python main_runner.py --list   # 列出所有题目
-python main_runner.py --test   # 测试系统模块
 ```
 
 **首次运行**：
 - 下载 BGE embedding 模型（约 1.3GB）
 - 处理 100+ PDF 文档（自动检测扫描版并OCR）
-- 生成 9550 个文档块的向量
-- 预计耗时：20-30 分钟
+- 生成向量数据库
+- 预计耗时：1-2 小时
 
 **后续运行**：
 - 直接加载本地向量数据库
 - 秒级启动
-- 自动生成RAG检索日志
 
-### 5. 格式转换与提交
+---
 
-答题完成后，需要将结果转换为比赛要求的格式：
+## ⚙️ 配置说明
 
-```bash
-# 回到项目根目录
-cd ..
+### 检索参数配置
 
-# 转换为提交格式（替换为实际的文件名）
-python scripts/convert_to_template.py result/answers_20251125_173645.json
+编辑 `kasik/config.py`：
 
-# 输出文件
-# result/template_format.json  ← 这就是提交文件
+```python
+# 检索数量配置
+self.BASIC_K = 60      # 基础题检索数量
+self.MEDIUM_K = 60     # 中级题检索数量
+self.ADVANCED_K = 50   # 高级题检索数量
+
+# 混合检索配置
+self.HYBRID_ALPHA = 0.6              # 向量检索权重
+self.ENABLE_DYNAMIC_WEIGHT = True    # 启用动态权重调整
+self.ENABLE_CHUNK_MERGE = True       # 启用相邻块合并
+self.ENABLE_QUERY_EXPAND = True      # 启用查询扩展
+
+# Reranker配置
+self.ENABLE_RERANK = True
+self.RERANK_MODEL = "bge-reranker-v2-m3"
+self.RERANK_SCORE_THRESHOLD = 0.1    # Rerank分数阈值
 ```
 
-**转换脚本说明**：
-- 输入：`answers_*.json`（包含完整信息）
-- 输出：`template_format.json`（仅保留 question, retrieved_contexts, answer）
-- 自动统计：问题数量、召回片段数、平均召回数
+### 动态权重调整规则
+
+系统会根据问题类型自动调整检索权重：
+
+| 问题类型 | 向量权重 | BM25权重 | 说明 |
+|---------|---------|---------|------|
+| 时间/日期类 | 35% | 65% | 精确匹配时间表达 |
+| 排名/统计类 | 35% | 65% | 需要精确数值匹配 |
+| 标准号/版本号 | 40% | 60% | 精确匹配标准编号 |
+| 概念性问题 | 70% | 30% | 语义理解更重要 |
+| 默认 | 60% | 40% | 平衡策略 |
 
 ---
 
@@ -216,16 +298,17 @@ python scripts/convert_to_template.py result/answers_20251125_173645.json
 ### 答案文件（result/）
 ```bash
 result/
-├── answers_20251120_184255.json      # 完整答案（JSON格式）
-└── qa_pairs_20251120_184255.csv      # 问答对（CSV格式）
+├── answers_20251201_150830.json      # 完整答案（JSON格式）
+├── qa_pairs_20251201_150830.csv       # 问答对（CSV格式）
+└── template_format.json               # 提交格式（转换后）
 ```
 
 ### RAG日志（log/）
 ```bash
 log/
-├── rag_log_20251120_183504.jsonl           # 原始检索日志
-├── rag_log_readable_20251120_183504.txt    # 可读格式日志
-└── rag_summary_20251120_183504.json        # 统计摘要
+├── rag_log_20251201_145203.jsonl           # 原始检索日志
+├── rag_log_readable_20251201_145203.txt    # 可读格式日志
+└── rag_summary_20251201_145203.json        # 统计摘要
 ```
 
 **答案JSON格式：**
@@ -236,15 +319,15 @@ log/
       "question": "问题内容",
       "answer": "答案内容",
       "question_type": "基础题",
-      "top_k": 10,
+      "top_k": 60,
       "token_count": 4164,
       "char_count": 4552
     }
   ],
   "statistics": {
     "基础题": 5,
-    "中级题": 3,
-    "高级题": 2
+    "中级题": 5,
+    "高级题": 5
   }
 }
 ```
@@ -258,11 +341,11 @@ log/
 | **Embedding** | BAAI/bge-large-zh-v1.5 | 本地中文语义模型（1.3GB），支持离线加载 |
 | **Reranker** | BAAI/bge-reranker-v2-m3 | 多语言重排序模型，支持离线加载 |
 | **LLM** | DeepSeek-R1 | CoreGPU API，带自动重试机制 |
-| **混合检索** | Vector + BM25 | 语义检索+关键词检索融合 |
+| **混合检索** | Vector + BM25 | 语义检索+关键词检索融合，动态权重调整 |
 | **向量检索** | Cosine Similarity | NumPy高效实现 |
-| **PDF 解析** | PyPDF2 + PaddleOCR | 支持文本层+OCR扫描版 |
+| **BM25检索** | jieba分词 + BM25算法 | 中文关键词匹配 |
+| **PDF 解析** | PyPDF2 + Tesseract OCR + pymupdf | 支持文本层+OCR扫描版 |
 | **文本清理** | 自定义规则 | IEEE标准文档优化 |
-| **框架** | LangChain | 对话管理 |
 | **日志系统** | 自研RAG Logger | 详细记录检索过程 |
 | **Prompt管理** | 文件化模板 | 支持热更新 |
 
@@ -283,84 +366,104 @@ log/
 
 ### 输出数据（storage/）
 
-- `document.json`：9550 个文档块（12MB）
-- `vectors.json`：向量数据（207MB）
+- `document.json` / `document_backup_*.json`：文档块（文本内容）
+- `vectors.json` / `vectors_backup_*.json`：向量数据（embedding）
+- 当前使用版本：自动选择最新的备份文件（约 23,050 个文档块）
 
 ---
 
-## ⚙️ 配置说明
+## 🛠️ 最新优化（2025-11-28）
 
-### 调整检索参数
+### v2.2 版本更新
 
-编辑 `kasik/config.py`：
+1. **混合检索系统优化**
+   - ✅ 动态权重调整：根据问题类型自动调整向量/BM25权重
+   - ✅ 排名类问题优化：提高BM25权重，自动扩展城市名称
+   - ✅ 时间类问题优化：添加多语言时间关键词
 
-```python
-# 检索配置
-RETRIEVAL_CONFIG = {
-    "基础题": {"k": 10, "max_tokens": 6000},
-    "中级题": {"k": 10, "max_tokens": 8000},
-    "高级题": {"k": 10, "max_tokens": 10000}
-}
-```
+2. **跨语言检索增强**
+   - ✅ 中文术语自动翻译：牵引系统 → traction system M_VOLTAGE NID_CTRACTION
+   - ✅ 机构名称扩展：国际能源署 → International Energy Agency IEA
+   - ✅ 地区名称扩展：江苏省 → 南京 苏州 无锡 常州 徐州 南通
 
-### 调整文档分块
+3. **查询扩展优化**
+   - ✅ SUBSET-026技术文档：自动添加变量名和英文术语
+   - ✅ 时间类问题：添加西班牙语/英语时间关键词
+   - ✅ 排名类问题：自动添加相关地区/城市名称
 
-编辑 `kasik/database_manager.py`：
+4. **检索数量调整**
+   - ✅ 基础题：40 → 60
+   - ✅ 中级题：40 → 60
+   - ✅ 高级题：40 → 50
 
-```python
-docs = ReadFiles(database_path).get_content(
-    max_token_len=600,    # 每块最大 token 数
-    cover_content=150     # 块之间重叠长度
-)
-```
-
-### 调整 LLM 参数
-
-编辑 `utils/LLM.py`：
-
-```python
-llm = ChatOpenAI(
-temperature=0.7,      # 降低以提高准确性（0.0-2.0）
-max_tokens=4096,      # 最大生成长度
-streaming=False       # 是否流式输出
-)
-```
-
-### 自定义 Prompt
-
-编辑 `prompts/expert_rag_prompt.txt` 或创建新的prompt文件：
-
-```python
-from prompt_loader import load_prompt
-my_prompt = load_prompt("expert_rag_prompt")
-```
-
-### 启用/禁用 OCR
-
-编辑 `utils/utils.py` 的 `read_pdf` 方法：
-
-```python
-def read_pdf(cls, file_path: str, enable_ocr: bool = True):
-    # enable_ocr=False 可以禁用OCR
-```
+5. **Rerank优化**
+   - ✅ 设置分数阈值（0.1），保证至少返回top-k个结果
+   - ✅ 优化阈值过滤逻辑，避免过度过滤
 
 ---
 
-## 📝 题目说明
+## 🎯 已完成功能 ✅
 
-详见 `初赛题目_20251108.md`
+- [x] **OCR支持** - 自动识别扫描版PDF（Tesseract OCR + pymupdf）
+- [x] **RAG日志系统** - 完整记录检索过程
+- [x] **Prompt管理** - 模块化提示词模板
+- [x] **IEEE标准优化** - 解决400错误问题
+- [x] **文本清理增强** - 移除版权符号、简化标准格式
+- [x] **模块化重构** - 清晰的代码结构
+- [x] **自动重试机制** - API调用失败自动处理
+- [x] **CSV导出** - 问答对CSV格式导出
+- [x] **统计分析** - 详细的性能统计
+- [x] **格式转换工具** - 一键转换为比赛提交格式
+- [x] **混合检索V2** - Vector + BM25 融合检索，动态权重调节
+- [x] **Rerank重排序** - BGE-Reranker-v2-m3 多语言重排序
+- [x] **离线模型加载** - Embedding和Reranker优先使用本地缓存
+- [x] **LLM重试机制** - 网络错误自动重试，支持超时处理
+- [x] **渐进式召回** - 片段数量按递减重试
+- [x] **跨语言检索** - 中文查询自动扩展英文术语
+- [x] **动态权重调整** - 根据问题类型自动调整检索策略
+- [x] **查询扩展优化** - 针对不同问题类型的智能扩展
+- [x] **相邻块合并** - 保持上下文完整性
+- [x] **表格感知处理** - 自动识别和处理表格数据
 
-### 基础题（5道）
-- 直接检索即可找到答案
-- 考察"大海捞针"能力
+---
 
-### 中级题（3道）
-- 需要综合单个文档多处信息
-- 考察信息整合能力
+## 📊 项目统计
 
-### 高级题（2道）
-- 需要跨多个文档整合
-- 考察复杂推理能力
+- **代码行数**：~4000+ 行
+- **支持文档**：100+ PDF文件
+- **向量数据**：22,953-23,050 个文档块（使用最新备份）
+- **问答成功率**：100%（15/15题）
+- **平均召回片段**：40-60 个/题
+
+---
+
+## 🌟 特色功能
+
+### 1. 智能文档处理
+- ✅ 自动检测扫描版PDF并使用Tesseract OCR识别
+- ✅ 优化IEEE等标准文档格式
+- ✅ 智能文本清理（移除版权符号等）
+
+### 2. 混合检索系统
+- ✅ 向量检索（语义相似性）
+- ✅ BM25检索（关键词匹配）
+- ✅ Rerank重排序（精细排序）
+- ✅ 动态权重调整（根据问题类型）
+
+### 3. 跨语言检索
+- ✅ 中文术语自动翻译
+- ✅ 多语言文档支持
+- ✅ 智能查询扩展
+
+### 4. 完整日志系统
+- ✅ 记录每次检索的top-k内容
+- ✅ 记录token使用情况
+- ✅ 生成可读格式和统计摘要
+
+### 5. 灵活配置
+- ✅ 模块化Prompt管理
+- ✅ 分级检索策略（基础/中级/高级）
+- ✅ 自动重试机制
 
 ---
 
@@ -389,9 +492,11 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 **问题**：全图片PDF提取不到内容
 
 **解决**：
-- ✅ 已集成PaddleOCR自动识别
-- 安装：`pip install paddleocr pdf2image`
-- 系统依赖：`brew install poppler`（macOS）
+- ✅ 已集成Tesseract OCR自动识别
+- 安装：`pip install pytesseract pdf2image`
+- 系统依赖：
+  - macOS: `brew install poppler tesseract tesseract-lang`
+  - Ubuntu/Debian: `sudo apt-get install poppler-utils tesseract-ocr tesseract-ocr-chi-sim`
 
 ### Q4: 内存不足
 
@@ -414,6 +519,14 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 - 查看 `rag_log_readable_*.txt` 了解检索过程
 - 查看 `rag_summary_*.json` 了解统计信息
 
+### Q7: 终端出现 KeyError: '/loky-xxx' 错误
+
+**问题**：Python 多进程库（loky）的清理警告
+
+**解决**：
+- ✅ 这是无害的警告，不影响主要功能
+- 可以安全忽略，不影响答题结果
+
 ---
 
 ## 📈 性能指标
@@ -422,14 +535,14 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
   - 普通PDF：约 0.5-2 秒/文件
   - 扫描版PDF（OCR）：约 2-5 秒/页
 - **向量生成速度**：约 8-10 块/秒
-- **检索速度**：< 1 秒（9550 个向量）
-- **答题速度**：5-15 秒/题（取决于 LLM）
+- **检索速度**：< 1 秒（22,953 个向量）
+- **答题速度**：1.5-3 分钟/题（取决于 LLM API 响应速度）
 - **内存占用**：
   - 基础运行：~2GB
   - OCR识别时：~2.5-3GB
 - **存储占用**：
-  - 向量数据库：~207MB
-  - OCR模型（可选）：~100-150MB
+  - 向量数据库：~200-300MB
+  - Tesseract OCR（系统级安装，不占用项目空间）
 
 ---
 
@@ -446,24 +559,37 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 ### 项目文档
 - [初赛题目](./比赛说明/初赛题目_20251108.md)
 - [比赛说明](./比赛说明/赛程介绍.docx)
-- [Prompt管理](./prompts/README.md)
 
 ### 代码模块
 - `kasik/main_runner.py` - 主程序入口
 - `kasik/qa_engine.py` - 问答引擎
+- `kasik/hybrid_retriever.py` - 混合检索器
+- `kasik/query_rewriter.py` - 查询扩展器
 - `kasik/rag_logger.py` - 日志系统
 - `utils/utils.py` - 工具函数（含OCR）
 - `prompts/prompt_loader.py` - Prompt加载器
 
 ---
 
-## 🤝 贡献指南
+## 📝 版本历史
 
-1. Fork 本项目
-2. 创建特性分支：`git checkout -b feature/your-feature`
-3. 提交更改：`git commit -am 'Add some feature'`
-4. 推送到分支：`git push origin feature/your-feature`
-5. 提交 Pull Request
+### v2.2 (2025-11-28)
+- ✅ 混合检索系统优化（动态权重调整）
+- ✅ 跨语言检索增强（中文术语自动翻译）
+- ✅ 查询扩展优化（针对不同问题类型）
+- ✅ 检索数量调整（提高召回率）
+
+### v2.1 (2025-11-26)
+- ✅ 混合检索系统（Vector + BM25）
+- ✅ Rerank重排序
+- ✅ 相邻块合并
+- ✅ 表格感知处理
+
+### v2.0 (2025-11-20)
+- ✅ OCR支持
+- ✅ RAG日志系统
+- ✅ Prompt管理
+- ✅ 模块化重构
 
 ---
 
@@ -479,65 +605,5 @@ def read_pdf(cls, file_path: str, enable_ocr: bool = True):
 
 ---
 
-## 🎯 已完成功能 ✅
-
-- [x] **OCR支持** - 自动识别扫描版PDF（PaddleOCR）
-- [x] **RAG日志系统** - 完整记录检索过程
-- [x] **Prompt管理** - 模块化提示词模板
-- [x] **IEEE标准优化** - 解决400错误问题
-- [x] **文本清理增强** - 移除版权符号、简化标准格式
-- [x] **模块化重构** - 清晰的代码结构
-- [x] **自动重试机制** - API调用失败自动处理（支持502/503/504错误）
-- [x] **CSV导出** - 问答对CSV格式导出
-- [x] **统计分析** - 详细的性能统计
-- [x] **格式转换工具** - 一键转换为比赛提交格式
-- [x] **混合检索** - Vector + BM25 融合检索，动态权重调节
-- [x] **Rerank重排序** - BGE-Reranker-v2-m3 多语言重排序
-- [x] **离线模型加载** - Embedding和Reranker优先使用本地缓存
-- [x] **LLM重试机制** - 网络错误自动重试，支持超时处理
-- [x] **渐进式召回** - 片段数量按40→30→20→15→10→...→1递减重试
-
-## 🚧 TODO
-
-- [ ] 优化 PDF 解析（考虑pymupdf）
-- [ ] 添加 Rerank 机制
-- [ ] 支持多轮对话
-- [ ] 添加答案置信度评分
-- [ ] Web UI 界面
-- [ ] 向量数据库增量更新
-- [ ] 支持更多OCR引擎（Tesseract）
-
----
-
-## 📊 项目统计
-
-- **代码行数**：~3000+ 行
-- **支持文档**：100+ PDF文件
-- **向量数据**：9550 个文档块
-- **问答成功率**：100%（15/15题）
-- **平均召回片段**：20 个/题
-
----
-
-## 🌟 特色功能
-
-### 1. 智能文档处理
-- ✅ 自动检测扫描版PDF并OCR识别
-- ✅ 优化IEEE等标准文档格式
-- ✅ 智能文本清理（移除版权符号等）
-
-### 2. 完整日志系统
-- ✅ 记录每次检索的top-k内容
-- ✅ 记录token使用情况
-- ✅ 生成可读格式和统计摘要
-
-### 3. 灵活配置
-- ✅ 模块化Prompt管理
-- ✅ 分级检索策略（基础/中级/高级）
-- ✅ 自动重试机制
-
----
-
-**最后更新**：2025-11-26
-**版本**：v2.1
-
+**最后更新**：2025-12-01  
+**版本**：v2.2
