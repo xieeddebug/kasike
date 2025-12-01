@@ -102,7 +102,7 @@ python scripts/convert_to_template.py result/answers_最新时间戳.json
 
 ### 📸 运行结果示例
 
-![运行结果](运行结果截图.png)
+![运行结果](./运行结果截图.png)
 
 系统运行完成后会自动：
 - ✅ 保存完整答案到 JSON 文件
